@@ -4,23 +4,22 @@
 
 **Query log files with SQLite and send fewer repeated lines to your coding agent.** q0 (q-zero) is a command-line tool and a local [Model Context Protocol (MCP) server](#mcp) for Windows, macOS and Linux.
 
-Start with a count. Read the lines around a failure. If you ask for an overlapping range, q0 tells you which lines it already returned.
+Did checkout recover after a write timeout? Search for the error, then ask for the match and the next two lines.
 
 ```console
-$ q0 watch -session demo examples/checkout.logfmt
-initial 6 lines errors 1 last=3 warnings 1 last=4
-$ q0 -session demo -r 2:4 examples/checkout.logfmt
-2:level=INFO service=db msg="transaction opened"
+$ q0 -session demo "write timeout" examples/checkout.logfmt
 3:level=ERROR service=db msg="write timeout"
+$ q0 -session demo -r 3:5 examples/checkout.logfmt
+seen 3
 4:level=WARN service=api msg="retry scheduled"
-$ q0 -session demo -r 4:5 examples/checkout.logfmt
-seen 4
 5:level=INFO service=db msg="commit succeeded"
 ```
 
+The commit succeeded. The second reply marks line 3 as `seen` because the search already returned it in this session. Add `-again` to see all three lines together.
+
 q0 reads UTF-8 files in place. Search, SQL, change tracking and [Go or Python definition lookup](#focus-on-a-definition) run locally without a model or API key.
 
-[Install](#install) · [Try it](#try-it) · [Token measurements](#how-many-tokens-does-it-save) · [Connect an agent](#mcp) · [SQL examples](#query) · [Download a release](https://github.com/cahlchang/q0/releases/latest)
+[Install](#install) · [Try it](#try-it) · [Token measurements](#how-many-tokens-does-it-save) · [Compare tools](#how-q0-compares) · [Connect an agent](#mcp) · [SQL examples](#query) · [Download a release](https://github.com/cahlchang/q0/releases/latest)
 
 ## Install
 
@@ -80,17 +79,17 @@ level=INFO service=api msg="checkout complete"
 
 </details>
 
-Run these commands from the directory containing `examples/`. A fresh session name gives you the first-run output shown above.
+Run these commands from the directory containing `examples/`. Use a fresh session name if you already ran the opening example.
 
 ```sh
 q0 watch -session demo examples/checkout.logfmt
-q0 -session demo -r 2:4 examples/checkout.logfmt
-q0 -session demo -r 4:5 examples/checkout.logfmt
-q0 -session demo -r 2:4 examples/checkout.logfmt
-q0 -session demo -again -r 2:4 examples/checkout.logfmt
+q0 -session demo "write timeout" examples/checkout.logfmt
+q0 -session demo -r 3:5 examples/checkout.logfmt
+q0 -session demo -r 3:5 examples/checkout.logfmt
+q0 -session demo -again -r 3:5 examples/checkout.logfmt
 ```
 
-The fourth command prints `seen 2-4`. The last command replays the original lines. Line 5 confirms that the retry succeeded. You can also ask SQLite to group events by service.
+On a fresh log, `watch` reports one error and one warning. Counting leaves the matching lines available to the search. The fourth command prints `seen 3-5`. The last command reads all three lines again. You can also ask SQLite to group events by service.
 
 ```sh
 q0 query -session demo -sql "SELECT fields->>'service',count(*) FROM logs GROUP BY 1 ORDER BY 1" examples/checkout.logfmt
@@ -105,7 +104,7 @@ The result includes all six lines, even if the session already saw some of them.
 
 ## How many tokens does it save?
 
-The biggest savings come from revisiting the same evidence. A first read still returns the original text. In this example, each of the 22 non-test Go files in [v2.1.0](https://github.com/cahlchang/q0/tree/v2.1.0) received three range requests in order.
+On 22 Go files, tracking saved **48.0% of CLI reply tokens** across three reads per file and **0% on the first read**. We ran [q0 v2.1.1](https://github.com/cahlchang/q0/tree/v2.1.1) on its own top-level, non-test Go files. We requested the same ranges in the same order twice, once with `-again` to replay every line and once with session tracking.
 
 | Lines requested per file | Always replay | Track delivered lines | Fewer reply tokens |
 | --- | ---: | ---: | ---: |
@@ -128,6 +127,21 @@ python examples/measure.py --tokens
 ```
 
 Use `python3` if needed. The script compares `-again` with a fresh tracked session on the same executable. It checks every omitted line number and the text of every remaining row. It reads only top-level, non-test Go files and removes its temporary state on exit. The numbers will change as those files evolve.
+
+## How q0 compares
+
+Choose q0 when an agent revisits the same files during an investigation. It can query a log in place, expand a search hit into a range and [check for new events](#follow-changes) after another test run. The CLI and MCP server can [share read history](#reuse-delivered-lines) when they use the same root, state directory and session.
+
+| Related tool | What it offers | How q0 handles that task |
+| --- | --- | --- |
+| [tokenSaver](https://github.com/Brucee/tokensaver/blob/v1.0.16/src/lib/usage-context.mjs#L32-L61) | With `reuse:true`, eligible blocks of two or more repeated lines become references. | Even a single search hit can be marked `seen` in a later range, as in the checkout example. |
+| [sqz](https://github.com/ojuschugh1/sqz/blob/68cccfba8d7728905e35476a5a6b6e2c75e01f5c/docs/stop-rereading-files.md) | A range inside a recent full read can become a reference. | Two partial reads can overlap. Ask for lines 2–4, then 4–5, and the second reply contains `seen 4` and line 5. |
+| [lnav](https://docs.lnav.org/en/v0.10.0/sqlext.html) | SQLite virtual tables expose log messages directly from files. | Query the `logs` table from the CLI or MCP. SQL counts include every matching row, even after the agent has seen those lines. |
+| [Microsoft Log Parser](https://www.microsoft.com/en-us/download/details.aspx?id=24659) | [`iCheckPoint`](https://documentation.help/Log-Parser/PII_1.htm) saves a position for each input log. | `query -changes` tracks complete lines separately for each file, parser and SQL query. |
+| [Context Mode](https://github.com/mksglu/context-mode/blob/v2.2.21/README.md#how-it-works) | It indexes tool output in SQLite for later searches. | q0 reads the source file in place and keeps [metadata and checkpoints](#local-state-and-optional-summaries) locally. |
+| [RTK](https://github.com/rtk-ai/rtk/blob/v1.3.0/docs/guide/getting-started/configuration.md#recall-system) | `rtk recall` retrieves saved command output. | `-again` reads the current file. Keep a snapshot if you need the exact contents of an earlier version. |
+
+The [token measurements](#how-many-tokens-does-it-save) cover q0's own output. We haven't benchmarked these tools against each other.
 
 ## Start with counts
 
