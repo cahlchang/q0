@@ -1,6 +1,9 @@
 name: Check release installs
 
 on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/install.yml]
   release:
     types: [published]
   workflow_dispatch:
@@ -65,11 +68,16 @@ jobs:
       - name: Prepare WinGet on the hosted runner
         shell: pwsh
         run: |
-          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+          $ErrorActionPreference = 'Stop'
+          $minimum = [version]'1.28.0'
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue) -or
+              [version]((winget --version).TrimStart('v')) -lt $minimum) {
             Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
-            Repair-WinGetPackageManager -AllUsers
+            Repair-WinGetPackageManager -Version '1.30.320' -Force
           }
-          winget --version
+          $version = (winget --version).TrimStart('v')
+          Write-Output "Testing with WinGet $version"
+          if ([version]$version -lt $minimum) { throw 'WinGet 1.28 or newer is required' }
       - name: Install from the release manifests
         shell: pwsh
         run: |
