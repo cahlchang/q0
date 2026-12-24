@@ -185,6 +185,8 @@ The default body budget is 240 lines and 24 KiB. Increase `-max-rows` or `-max-b
 
 ## MCP
 
+In clients that search the official MCP Registry, look for `io.github.cahlchang/q0`. The [registry entry](https://registry.modelcontextprotocol.io/v0.1/servers/io.github.cahlchang%2Fq0/versions/latest) lists the latest bundle URL and its SHA-256.
+
 ### Install the desktop extension
 
 For a client that opens MCP bundles, download [q0.mcpb](https://github.com/cahlchang/q0/releases/latest/download/q0.mcpb) and check its SHA-256 against [SHA256SUMS](https://github.com/cahlchang/q0/releases/latest/download/SHA256SUMS). Open the bundle in the client and choose the one folder you want it to read. Try the sample `examples` directory first. Use a trusted, writable folder because q0 stores its local index and checkpoints in `.logsql` there.
