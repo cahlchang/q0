@@ -3,6 +3,7 @@ from pathlib import Path
 import gzip
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -13,7 +14,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "dist"
 CACHE = Path(os.environ.get("Q0_BUILD_CACHE", OUT / "cache"))
-VERSION = "2.1.0"
+VERSION = "2.1.1"
 PROJECT = "https://github.com/cahlchang/q0"
 URL = f"{PROJECT}/releases/download/v{VERSION}"
 ENGINE = "b13000"
@@ -87,7 +88,8 @@ def package(target):
     subprocess.run(["go", "build", "-p", "6", "-mod=readonly", "-trimpath", "-buildvcs=false",
                     "-ldflags=-s -w", "-o", str(binary), "."], cwd=ROOT, env=env, check=True)
     files = {exe: (binary.read_bytes(), "")}
-    for n in ["LICENSE", "THIRD_PARTY.txt", "README.md"]:
+    for n in ["LICENSE", "THIRD_PARTY.txt", "README.md", "CONTRIBUTING.md",
+              "examples/checkout.logfmt", "examples/retry.py", "examples/measure.py"]:
         files[n] = ((ROOT / n).read_bytes().replace(b"\r\n", b"\n"), "")
     for n, data, link in runtime(engine):
         files[f"q0-runtime/{n}"] = data, link
@@ -120,6 +122,42 @@ def package(target):
     return name, digest(path.read_bytes())
 
 
+def bundle(targets):
+    name = "q0.mcpb"
+    manifest = json.loads((ROOT / "bundle/manifest.json").read_text(encoding="utf-8"))
+    if manifest["version"] != VERSION:
+        raise ValueError("bundle version differs from release")
+    files = {"manifest.json": ROOT / "bundle/manifest.json", "server/launch.cjs": ROOT / "bundle/launch.cjs",
+             "LICENSE": ROOT / "LICENSE", "THIRD_PARTY.txt": ROOT / "THIRD_PARTY.txt"}
+    for target in targets:
+        exe = "q0.exe" if target.startswith("windows-") else "q0"
+        files[f"server/{target}/{exe}"] = CACHE / f"{target}-{exe}"
+    with zipfile.ZipFile(OUT / name, "w") as z:
+        for member, path in sorted(files.items()):
+            info = zipfile.ZipInfo(member)
+            info.create_system = 3
+            info.external_attr = (0o100755 if path.name.endswith("-q0") else 0o100644) << 16
+            z.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    sha = digest((OUT / name).read_bytes())
+    server = {
+        "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+        "name": "io.github.cahlchang/q0",
+        "title": "q0",
+        "description": manifest["description"],
+        "version": VERSION,
+        "websiteUrl": PROJECT + "#mcp",
+        "repository": {"url": PROJECT, "source": "github"},
+        "packages": [{
+            "registryType": "mcpb",
+            "identifier": f"{URL}/{name}",
+            "fileSha256": sha,
+            "transport": {"type": "stdio"},
+        }],
+    }
+    (ROOT / "server.json").write_bytes((json.dumps(server, indent=2) + "\n").encode())
+    return name, sha
+
+
 def definitions(assets):
     formula = [
         'class Q0 < Formula',
@@ -148,10 +186,19 @@ def definitions(assets):
     metadata = f"""PackageLocale: en-US
 Publisher: cahlchang
 PackageName: q0
+PublisherUrl: https://github.com/cahlchang
+PublisherSupportUrl: {PROJECT}/issues
 License: MIT
 LicenseUrl: {PROJECT}/blob/v{VERSION}/LICENSE
 PackageUrl: {PROJECT}
-ShortDescription: Query log files with SQLite and summarize changes locally.
+ShortDescription: Query local logs with SQLite and track changes from the CLI or an MCP server.
+Tags:
+  - cli
+  - log-analysis
+  - log-parser
+  - mcp
+  - sqlite
+ReleaseNotesUrl: {PROJECT}/releases/tag/v{VERSION}
 """
     manifest = """InstallerType: zip
 NestedInstallerType: portable
@@ -173,12 +220,13 @@ Installers:
     (ROOT / "winget").mkdir(exist_ok=True)
     with zipfile.ZipFile(OUT / "q0-winget.zip", "w") as z:
         for filename, kind, fields in documents:
-            schema = f"https://aka.ms/winget-manifest.{kind}.1.10.0.schema.json"
+            schema = f"https://aka.ms/winget-manifest.{kind}.1.28.0.schema.json"
             header = f"# yaml-language-server: $schema={schema}\n"
-            data = (header + common + fields + f"ManifestType: {kind}\nManifestVersion: 1.10.0\n").encode()
+            data = (header + common + fields + f"ManifestType: {kind}\nManifestVersion: 1.28.0\n").encode()
             (ROOT / "winget" / filename).write_bytes(data)
             z.writestr(zipfile.ZipInfo(filename), data)
-    entries = list(assets.values()) + [("q0-winget.zip", digest((OUT / "q0-winget.zip").read_bytes()))]
+    entries = list(assets.values()) + [("q0-winget.zip", digest((OUT / "q0-winget.zip").read_bytes())),
+                                      bundle(assets)]
     (OUT / "SHA256SUMS").write_bytes("".join(f"{v}  {k}\n" for k, v in entries).encode())
 
 

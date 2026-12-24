@@ -57,7 +57,7 @@ Verify the archive against [SHA256SUMS](https://github.com/cahlchang/q0/releases
 
 ## Try it
 
-After installing q0, get the [six-line checkout log](examples/checkout.logfmt) and [Python example](examples/retry.py) with Git.
+The portable archives include the [six-line checkout log](examples/checkout.logfmt) and [Python example](examples/retry.py). Run the examples from the extracted directory. For a package manager install, get the samples with Git.
 
 ```sh
 git clone --depth 1 https://github.com/cahlchang/q0.git
@@ -184,6 +184,14 @@ q0 parses Go directly. Python needs a local Python 3.8+ interpreter (`python.exe
 The default body budget is 240 lines and 24 KiB. Increase `-max-rows` or `-max-bytes` if you see `truncated`. Each definition appears whole or has an explicit status. q0 can skip another parse when the file set, contents and delivered ranges still match.
 
 ## MCP
+
+### Install the desktop extension
+
+For a client that opens MCP bundles, download [q0.mcpb](https://github.com/cahlchang/q0/releases/latest/download/q0.mcpb) and check its SHA-256 against [SHA256SUMS](https://github.com/cahlchang/q0/releases/latest/download/SHA256SUMS). Open the bundle in the client and choose the one folder you want it to read. Try the sample `examples` directory first. Use a trusted, writable folder because q0 stores its local index and checkpoints in `.logsql` there.
+
+The client needs a Node.js runtime to launch the bundled executable for Windows, macOS or Linux on x64 or Arm64. Search, SQL, change tracking and source lookup work offline. The bundle runs with `-provider off`. For model features or a separate state directory, use the CLI setup below.
+
+### Connect an installed CLI
 
 Point your client at a directory that contains only files you intend to share. For a client that uses `mcpServers`, add this entry to its configuration. The example disables model requests inside q0.
 
@@ -407,6 +415,6 @@ To try a change, see [Contributing](CONTRIBUTING.md).
 
 ## Build and license
 
-Use Go 1.26 or newer and run `go test ./...`. A plain `go build -o q0 .` builds the CLI without the runtime folder. To package all six targets, run `python release.py` with Python 3.10 or newer. It downloads pinned runtime archives, checks their hashes, builds with CGO disabled, and regenerates `Formula/q0.rb`, `winget/` and the assets in `dist/`.
+Use Go 1.26 or newer and run `go test ./...`. A plain `go build -o q0 .` builds the CLI without the runtime folder. To package all six targets, run `python release.py` with Python 3.10 or newer. It downloads pinned runtime archives, checks their hashes, builds with CGO disabled, and regenerates `Formula/q0.rb`, `winget/`, `server.json` and the archives and bundle in `dist/`.
 
 q0 is distributed under the [MIT license](LICENSE). See [third-party notices](THIRD_PARTY.txt) for dependencies. Windows archives also include the OpenMP notice. The separately downloaded [model weights](https://huggingface.co/Qwen/Qwen3-0.6B-GGUF/blob/main/LICENSE) use Apache 2.0.

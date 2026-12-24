@@ -1,0 +1,22 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.cahlchang/q0",
+  "title": "q0",
+  "description": "Query local logs with SQLite, track changes and skip previously returned lines.",
+  "version": "2.1.1",
+  "websiteUrl": "https://github.com/cahlchang/q0#mcp",
+  "repository": {
+    "url": "https://github.com/cahlchang/q0",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/cahlchang/q0/releases/download/v2.1.1/q0.mcpb",
+      "fileSha256": "1d7f67cf76923b131c865366509fea941a926fc963e5405a69e009d315e40a1e",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}

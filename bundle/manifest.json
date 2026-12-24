@@ -1,0 +1,31 @@
+{
+  "manifest_version": "0.3",
+  "name": "q0",
+  "display_name": "q0",
+  "version": "2.1.1",
+  "description": "Query local logs with SQLite, track changes and skip previously returned lines.",
+  "author": { "name": "cahlchang" },
+  "license": "MIT",
+  "homepage": "https://github.com/cahlchang/q0",
+  "server": {
+    "type": "node",
+    "entry_point": "server/launch.cjs",
+    "mcp_config": {
+      "command": "node",
+      "args": ["${__dirname}/server/launch.cjs", "${user_config.root}"]
+    }
+  },
+  "compatibility": { "platforms": ["win32", "darwin", "linux"] },
+  "tools": [
+    { "name": "log_inspect", "description": "Check input formats and counts." },
+    { "name": "log_query", "description": "Query logs, follow changes and read source definitions." }
+  ],
+  "user_config": {
+    "root": {
+      "type": "directory",
+      "title": "Workspace folder",
+      "description": "Choose a trusted folder to share. q0 stores local state in .logsql inside this folder.",
+      "required": true
+    }
+  }
+}
