@@ -11,24 +11,30 @@ import (
 )
 
 type inspection struct {
-	Infer   bool     `json:"infer,omitempty" jsonschema:"Only with permission. For unknown formats, ask the configured provider for a layout using masked samples."`
-	Delta   bool     `json:"delta,omitempty" jsonschema:"Summarize only changes since the last successful delta inspection. Independent of query checkpoints."`
-	Quick   bool     `json:"quick,omitempty" jsonschema:"Only detect format and field names from a small sample; skip the full scan"`
-	Paths   []string `json:"paths" jsonschema:"Relative file names or globs under the configured log folder"`
-	Pattern string   `json:"pattern,omitempty" jsonschema:"Optional Go regexp with named captures such as (?P<level>\\w+)"`
-	Summary bool     `json:"summary,omitempty" jsonschema:"Only with permission. Send anonymous counts and structural templates to the configured model."`
+	Paths   []string `json:"paths" jsonschema:"Relative paths/globs"`
+	Delta   bool     `json:"delta,omitempty" jsonschema:"Since last delta, complete lines"`
+	Quick   bool     `json:"quick,omitempty" jsonschema:"Sample fields only"`
+	Pattern string   `json:"pattern,omitempty" jsonschema:"Go regex with named groups"`
+	Infer   bool     `json:"infer,omitempty" jsonschema:"With permission: model parses masked samples"`
+	Summary bool     `json:"summary,omitempty" jsonschema:"With permission: model summarizes anonymous stats"`
+	Detail  bool     `json:"detail,omitempty" jsonschema:"Include fields, ranges and diagnostics"`
+	Full    bool     `json:"full,omitempty" jsonschema:"Full JSON"`
 }
 
 type request struct {
-	Infer    bool     `json:"infer,omitempty" jsonschema:"Only with permission. For unknown formats, ask the configured provider for a layout using masked samples."`
+	Infer    bool     `json:"infer,omitempty" jsonschema:"With permission: model parses masked samples"`
 	Delta    bool     `json:"-"`
 	Quick    bool     `json:"-"`
-	Paths    []string `json:"paths" jsonschema:"Relative file names or globs under the configured log folder"`
-	SQL      string   `json:"sql" jsonschema:"One SQLite SELECT on logs"`
-	Pattern  string   `json:"pattern,omitempty" jsonschema:"Optional Go regexp with named captures"`
-	Changes  bool     `json:"changes,omitempty" jsonschema:"Newline-terminated input since the same SQL last completed. Omit to query all rows."`
-	MaxRows  int      `json:"max_rows,omitempty" jsonschema:"Response rows, default 40. A truncated response does not advance the checkpoint."`
-	MaxBytes int      `json:"max_bytes,omitempty" jsonschema:"Response row bytes, default 16384"`
+	Detail   bool     `json:"-"`
+	Full     bool     `json:"full,omitempty" jsonschema:"Full JSON"`
+	Paths    []string `json:"paths" jsonschema:"Relative paths/globs"`
+	SQL      string   `json:"sql,omitempty" jsonschema:"SQLite SELECT"`
+	Filter   string   `json:"filter,omitempty" jsonschema:"Instead of SQL: contains \"text\", level=ERROR or natural language"`
+	Review   bool     `json:"review,omitempty" jsonschema:"Include unverified candidate lines"`
+	Pattern  string   `json:"pattern,omitempty" jsonschema:"Go regex with named groups"`
+	Changes  bool     `json:"changes,omitempty" jsonschema:"Only new complete lines for same SQL"`
+	MaxRows  int      `json:"max_rows,omitempty" jsonschema:"Default 40"`
+	MaxBytes int      `json:"max_bytes,omitempty" jsonschema:"Default 16384"`
 }
 
 type counts struct {
@@ -55,7 +61,8 @@ type report struct {
 	Stats   *counts     `json:"stats,omitempty"`
 }
 type result struct {
-	Brief     string `json:"brief,omitempty"`
+	Filter    *filterReport `json:"filter,omitempty"`
+	Brief     string        `json:"brief,omitempty"`
 	pending   []change
 	Files     []report `json:"files"`
 	Columns   []string `json:"columns,omitempty"`
@@ -129,9 +136,36 @@ func (a *source) inspect(ctx context.Context) error {
 }
 
 func (s *store) run(ctx context.Context, in request, describe, explain bool) (result, error) {
+	var filter *filterReport
+	if in.Filter != "" || in.Review {
+		if describe || in.SQL != "" || strings.TrimSpace(in.Filter) == "" {
+			return result{}, errors.New("use filter instead of SQL; review needs a filter")
+		}
+		var err error
+		filter, err = s.prepareFilter(ctx, &in)
+		if err != nil {
+			return result{}, err
+		}
+	}
 	out, err := s.scan(ctx, in, describe, explain)
 	if err != nil {
 		return result{}, err
+	}
+	out.Filter = filter
+	if filter != nil && filter.Pending {
+		if filter.Reviewed {
+			filter.Candidates = out.Rows
+		} else {
+			if len(out.Rows) != 1 || len(out.Rows[0]) != 1 {
+				return result{}, errors.New("missing candidate count")
+			}
+			n, ok := out.Rows[0][0].(int64)
+			if !ok {
+				return result{}, errors.New("invalid candidate count")
+			}
+			filter.Count = &n
+		}
+		out.Rows = nil
 	}
 	var message string
 	if in.Delta {
@@ -222,7 +256,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	if err = s.prune(ctx); err != nil {
 		return out, err
 	}
-	t := &table{ctx: ctx}
+	t := &table{ctx: ctx, strictLevel: in.Filter != ""}
 	defer func() {
 		for _, a := range t.files {
 			a.f.Close()
@@ -233,6 +267,9 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	rules := map[string]layout{}
 	if in.Changes {
 		delta = in.SQL
+		if t.strictLevel {
+			delta = "filter:v1:" + delta
+		}
 	}
 	for _, name := range names {
 		a, e := s.open(ctx, name, in.Pattern, delta, re, describe && !in.Delta, hints)

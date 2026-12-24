@@ -61,7 +61,13 @@ q0 -r 2:3 app.log
 q0 query -sql "SELECT fields->>'service' AS service, count(*) FROM logs GROUP BY 1 ORDER BY 1" app.log
 ```
 
-The last command returns `[["api",2],["web",1]]` in `rows`. To see the full counts by log level, run `q0 inspect app.log`. An unchanged file can reuse those counts on the next inspection.
+The last command prints two rows, `"api"` with 2 and `"web"` with 1. Run `q0 inspect app.log` to count lines by log level. The next inspection can reuse unchanged counts.
+
+## Output in v2
+
+CLI and MCP responses use short text by default. SQL values appear in SELECT order, separated by tabs. Strings are quoted, SQL NULL is `null`, and blobs use `base64(…)`. Empty results say `no rows`. Check for `truncated` and `checkpoint_committed=false` before relying on the result.
+
+For scripts that read the v1 JSON format, use `q0 query -full`, `q0 inspect -full` or `q0 -full` for searches. MCP accepts `full: true` on either tool. Start the server with `q0 mcp -root DIR -full` to use JSON across all requests.
 
 ## Search
 
@@ -75,7 +81,7 @@ Use relative file names under `-root` (the current directory by default). Quote 
 | `q0 -r 10:15 app.log` | Lines 10 through 15, inclusive |
 | `q0 -- '-retry' app.log` | A pattern beginning with a dash |
 
-Short searches print one JSON array per match with the file, line number, and text. An empty match set prints `[]`. Counts print a single array such as `[2]`. Truncated and incremental results use a JSON object with metadata. Use `q0 query` for a consistent object format.
+Search results show `line:text`, grouped by file for multiple paths and globs. Counts print as a number. With `-full` each match is a JSON array and incremental or truncated results use an object.
 
 ## Query
 
@@ -95,7 +101,30 @@ q0 query -sql "SELECT file,line,message FROM logs WHERE level='ERROR'" app.log
 q0 query -pattern '^(?P<level>[A-Z]+) (?P<msg>.*)$' -sql "SELECT level,message FROM logs" worker.log
 ```
 
-By default, q0 returns up to 40 rows and 16,384 bytes of row data. If `truncated` is true, narrow the selection, aggregate, or raise `-max-rows` and `-max-bytes`. These limits apply to the output. A query may still scan the entire input.
+By default, q0 returns up to 40 rows and 16,384 bytes of row data measured as JSON. If `truncated` appears, narrow the selection, aggregate, or raise `-max-rows` and `-max-bytes`. A query may still scan the entire input.
+
+## Filter with words
+
+Use `-filter` in place of `-sql`. A complete explicit condition runs locally without a model.
+
+```sh
+q0 query -filter 'contains "timeout"' app.log
+q0 query -filter 'excludes "retry"' app.log
+q0 query -filter 'level=ERROR' app.log
+q0 query -filter 'ERRORレベルで「timeout」を含む行' app.log
+q0 query -filter '「timeout」を含み、「retry」を含まない行' app.log
+```
+
+Literal tests match the exact case anywhere in the raw line, including negated messages. A severity filter requires one recognized top-level severity field or a leading level token such as `[ERROR]`, optionally after a timestamp. It skips conflicting or ambiguous evidence. Ordinary SQL `level` and inspection counts can also use words inside messages. Use explicit conditions or SQL for incremental checks.
+
+For other wording, the embedded model suggests up to three English search terms from the query alone. q0 uses fixed, ASCII case-insensitive substring tests joined by OR. No log lines enter this prompt. The local state caches terms by model and query digest. The first use may download weights. Use `-provider off` to reject requests that need suggestions.
+
+```sh
+q0 query -filter 'network problems' app.log
+q0 query -filter 'network problems' -review app.log
+```
+
+The first command reports unverified terms and a candidate count. The second previews candidates marked `?`. Suggestions can include irrelevant rows and miss relevant ones, even when the count is zero. Verify the intended condition against the source. To repeat a check, supply an explicit condition or SQL. Suggestions never advance a checkpoint, run generated SQL or become confirmed results. With `-full` they stay under `filter.pending` with `filter.candidate_count` or `filter.candidates`, separate from `rows`.
 
 ## Learn a parser
 
@@ -112,7 +141,7 @@ q0 inspect events.pipe
 q0 query -sql "SELECT fields->>'field1', message FROM logs WHERE level='ERROR'" events.pipe
 ```
 
-The result contains `["api","timeout"]`. The generated layout is `{level}|{field1}|{msg}`. Check `parser.template` and spot-check extracted values before relying on their meaning.
+The result contains `"api"` and `"timeout"`. The generated layout is `{level}|{field1}|{msg}`. Check `parser.template` with `-full` and spot-check extracted values before relying on their meaning.
 
 For an unfamiliar layout, `-infer` on `inspect` or `query` lets the model propose a template. The model runs only when built-in and verified parsers cannot handle the file.
 
@@ -130,9 +159,10 @@ Verified templates persist in local state. Another file with the same extension 
 ```sh
 q0 inspect -delta app.log
 q0 inspect -delta -summary app.log
+q0 inspect -delta -summary -detail app.log
 ```
 
-The first call records a baseline of complete lines. After appending to the file, repeat the first command for local counts or run the second to ask a model for a Japanese summary of the changes. Both use the same checkpoint. `brief` contains a short local report and `files[].delta` provides structured counts. An unfinished final line waits for a newline.
+The first call records a baseline of complete lines. After appending, choose one command. The default gives counts. With `-summary` the embedded model selects a short follow-up in Japanese. Add `-detail` for file diagnostics, available fields, line ranges and the full summary. All three use the same checkpoint. Use `-full` for `brief` and `files[].delta` as JSON. An unfinished final line waits for a newline.
 
 | `delta.status` | Meaning |
 | --- | --- |
@@ -174,6 +204,8 @@ On Windows, a path such as `C:/logs` works. Use an absolute executable path if t
 - For a change report use `{"paths":["app.log"],"delta":true}` with `log_inspect`. Add `summary: true` to request a model summary. Neither option works with `quick`.
 - Both tools accept `infer: true`. With `embedded` the client can trigger the one-time model download. Use `off` for a strictly model-free server.
 - `log_query` accepts `{"paths":["app.log"],"sql":"SELECT level,count(*) FROM logs GROUP BY level"}`. Optional fields include `changes`, `pattern`, `max_rows` and `max_bytes`.
+- `log_query` also accepts `{"paths":["app.log"],"filter":"level=ERROR"}` or `{"paths":["app.log"],"filter":"network problems","review":true}`. See [Filter with words](#filter-with-words) for the distinction between exact matches and candidates.
+- `log_inspect` accepts `{"paths":["app.log"],"delta":true,"summary":true,"detail":true}` for a detailed change report. Omit `detail` for a short response. Both tools accept `full: true` for JSON.
 
 The client can request raw text from files under the selected root. Keep secrets outside it. Treat log contents as untrusted data. A connected client may pass results to its own model.
 

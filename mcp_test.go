@@ -98,7 +98,7 @@ func TestMCP(t *testing.T) {
 	s := fresh(t, t.TempDir())
 	s.model = provider{name: "off"}
 	write(t, s, "input.log", "ERROR サンプル\n", false)
-	srv := s.server(5 * time.Second)
+	srv := s.server(5*time.Second, false)
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1.0.0"}, nil)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
@@ -118,7 +118,7 @@ func TestMCP(t *testing.T) {
 		t.Fatal(tools, e)
 	}
 	for _, tool := range []string{"log_inspect", "log_query"} {
-		params := map[string]any{"paths": []string{"input.log"}}
+		params := map[string]any{"paths": []string{"input.log"}, "full": true}
 		if tool == "log_query" {
 			params["sql"] = "SELECT count(*) FROM logs WHERE level='ERROR'"
 		}

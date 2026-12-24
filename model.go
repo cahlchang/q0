@@ -24,6 +24,13 @@ type summary struct {
 	Cached bool   `json:"cached,omitempty"`
 }
 
+func (v summary) attribution() string {
+	if v.Cached {
+		return v.Model + " cached"
+	}
+	return v.Model
+}
+
 func prompt(files []report) string {
 	// This DTO deliberately has no paths, column names, user SQL or log values.
 	type rollup struct {

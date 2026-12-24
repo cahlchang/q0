@@ -44,6 +44,10 @@ func enginePath() (string, error) {
 }
 
 func (sel selection) complete(ctx context.Context, msg, grammar string, tokens int) (string, error) {
+	return sel.generate(ctx, msg, grammar, tokens, false)
+}
+
+func (sel selection) generate(ctx context.Context, msg, grammar string, tokens int, stdin bool) (string, error) {
 	exe, err := enginePath()
 	if err != nil {
 		return "", err
@@ -59,7 +63,13 @@ func (sel selection) complete(ctx context.Context, msg, grammar string, tokens i
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, exe, "-m", sel.Path, "--offline", "--conversation", "--single-turn", "--jinja", "--reasoning", "off", "--no-display-prompt", "--no-escape", "--no-warmup", "--simple-io", "-ngl", "0", "-c", "2048", "-t", strconv.Itoa(min(4, runtime.NumCPU())), "--temp", "0", "-n", strconv.Itoa(tokens), "--grammar", grammar, "-p", msg)
+	cmd := exec.CommandContext(ctx, exe, "-m", sel.Path, "--offline", "--conversation", "--single-turn", "--jinja", "--reasoning", "off", "--no-display-prompt", "--no-escape", "--no-warmup", "--simple-io", "-ngl", "0", "-c", "2048", "-t", strconv.Itoa(min(4, runtime.NumCPU())), "--temp", "0", "-n", strconv.Itoa(tokens), "--grammar", grammar)
+	if stdin {
+		// The natural language query stays off the process command line.
+		cmd.Stdin = strings.NewReader(msg + "\n")
+	} else {
+		cmd.Args = append(cmd.Args, "-p", msg)
+	}
 	cmd.Dir = filepath.Dir(exe)
 	// The subprocess runs from the installed runtime, never the log folder.
 	// No provider keys, model overrides or external templates are inherited.
@@ -78,6 +88,9 @@ func (sel selection) complete(ctx context.Context, msg, grammar string, tokens i
 		return "", fmt.Errorf("bundled engine failed (%w), check CPU and GGUF compatibility", err)
 	}
 	out := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(string(b)), "[end of text]"))
+	if stdin {
+		out = strings.TrimSpace(strings.TrimPrefix(out, ">"))
+	}
 	if out == "" {
 		return "", errors.New("empty embedded response")
 	}

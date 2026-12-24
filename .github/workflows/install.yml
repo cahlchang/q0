@@ -24,7 +24,9 @@ jobs:
         run: |
           "$(brew --prefix cahlchang/q0/q0)/libexec/q0-runtime/llama-completion" --version
           printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
-          q0 inspect -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
+          test "$(q0 -c WARN test.evt)" = 1
+          q0 inspect -full -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
+          q0 query -filter level=ERROR test.evt | grep -F '3:[ERROR] pipe :: refused'
 
   portable:
     runs-on: ubuntu-24.04
@@ -42,7 +44,9 @@ jobs:
       - name: Infer a layout with the Linux runtime
         run: |
           printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
-          ./q0 inspect -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
+          test "$(./q0 -c WARN test.evt)" = 1
+          ./q0 inspect -full -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
+          ./q0 query -filter level=ERROR test.evt | grep -F '3:[ERROR] pipe :: refused'
 
   winget:
     runs-on: windows-2025
@@ -76,7 +80,9 @@ jobs:
         run: |
           $app = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\q0.exe'
           '[WARN] web :: timeout', '[INFO] db :: start', '[ERROR] pipe :: refused' | Set-Content test.evt
-          $result = & $app inspect -infer test.evt | ConvertFrom-Json
+          if ((& $app -c WARN test.evt) -ne '1') { throw 'Compact count failed' }
+          $result = & $app inspect -full -infer test.evt | ConvertFrom-Json
+          if ((& $app query -filter level=ERROR test.evt) -cnotcontains '3:[ERROR] pipe :: refused') { throw 'Filter failed' }
           if ($LASTEXITCODE -or $result.files[0].parser.by -ne 'Qwen3-0.6B-Q8_0') {
             throw 'Embedded inference failed'
           }

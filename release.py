@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "dist"
 CACHE = Path(os.environ.get("Q0_BUILD_CACHE", OUT / "cache"))
-VERSION = "1.3.1"
+VERSION = "2.0.0"
 PROJECT = "https://github.com/cahlchang/q0"
 URL = f"{PROJECT}/releases/download/v{VERSION}"
 ENGINE = "b13000"
@@ -139,7 +139,7 @@ def definitions(assets):
                     '    bin.install_symlink libexec/"q0"', '    doc.install "THIRD_PARTY.txt"',
                     "  end", "", "  test do", '    assert_equal version.to_s, shell_output("#{bin}/q0 version").strip',
                     '    (testpath/"events.log").write "INFO start\\nERROR timeout\\n"',
-                    '    assert_equal "[1]", shell_output("#{bin}/q0 -c ERROR events.log").strip',
+                    '    assert_equal "1", shell_output("#{bin}/q0 -c ERROR events.log").strip',
                     '    assert_predicate libexec/"q0-runtime/llama-completion", :executable?',
                     "  end", "end", ""])
     (ROOT / "Formula").mkdir(exist_ok=True)

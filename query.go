@@ -14,9 +14,10 @@ import (
 )
 
 type table struct {
-	ctx     context.Context
-	files   []*source
-	problem error
+	strictLevel bool
+	ctx         context.Context
+	files       []*source
+	problem     error
 }
 
 func (t *table) connect(db *sqlite.Conn, _, _, _ string, _ ...string) (*table, error) {
@@ -151,6 +152,9 @@ func (c *cursor) Column(ctx sqlite.Context, n int) error {
 		switch n {
 		case 4:
 			value = r.level
+			if c.t.strictLevel {
+				value = explicitLevel(a.parse.name, c.text, r)
+			}
 		case 5:
 			value = r.ts
 		case 6:
