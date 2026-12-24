@@ -1,0 +1,57 @@
+name: Check bundle and publish to the MCP Registry
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  check:
+    if: github.repository == 'cahlchang/q0' && startsWith(github.ref, 'refs/tags/v')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, ubuntu-24.04-arm, macos-15, macos-15-intel, windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check the published bundle and run the stdio server
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "v$(node -p 'require("./server.json").version')" = "$GITHUB_REF_NAME"
+          curl -fsSL --retry 4 "https://github.com/cahlchang/q0/releases/download/$GITHUB_REF_NAME/q0.mcpb" -o q0.mcpb
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python bundle/check.py q0.mcpb server.json
+          else
+            python3 bundle/check.py q0.mcpb server.json
+          fi
+
+  publish:
+    needs: check
+    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/tags/v2.1.1'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Verify the publisher and the registry entry for this tag
+        run: |
+          set -euo pipefail
+          curl -fsSL --retry 4 "https://raw.githubusercontent.com/cahlchang/q0/$GITHUB_SHA/server.json" -o server.json
+          jq -e --arg tag "$GITHUB_REF_NAME" '.name == "io.github.cahlchang/q0" and ("v" + .version) == $tag' server.json
+          curl -fsSL --retry 4 https://github.com/modelcontextprotocol/registry/releases/download/v1.8.41/mcp-publisher_linux_amd64.tar.gz -o publisher.tar.gz
+          echo '19c312e8ca959461cdcd66dd64439a0cbfba0ba0ad546faf9ab2b69d66955821  publisher.tar.gz' | sha256sum -c -
+          tar xzf publisher.tar.gz mcp-publisher
+          ./mcp-publisher validate server.json
+      - name: Publish using GitHub OIDC
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish
