@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.10.0.schema.json
 PackageIdentifier: cahlchang.q0
-PackageVersion: 2.0.0
+PackageVersion: 2.1.0
 PackageLocale: en-US
 Publisher: cahlchang
 PackageName: q0
 License: MIT
-LicenseUrl: https://github.com/cahlchang/q0/blob/v2.0.0/LICENSE
+LicenseUrl: https://github.com/cahlchang/q0/blob/v2.1.0/LICENSE
 PackageUrl: https://github.com/cahlchang/q0
 ShortDescription: Query log files with SQLite and summarize changes locally.
 ManifestType: defaultLocale

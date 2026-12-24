@@ -69,6 +69,46 @@ CLI and MCP responses use short text by default. SQL values appear in SELECT ord
 
 For scripts that read the v1 JSON format, use `q0 query -full`, `q0 inspect -full` or `q0 -full` for searches. MCP accepts `full: true` on either tool. Start the server with `q0 mcp -root DIR -full` to use JSON across all requests.
 
+## Start with counts
+
+`q0 watch app.log` runs one local SQL aggregation and exits. Run it again to check for new complete lines.
+
+```text
+initial 80 lines errors 1 last=15 warnings 1 last=76
+unchanged
+appended 1 line errors 1 last=81 partial_line_pending
+```
+
+Use `q0 -r 78:84 app.log` to check the context around line 81. Errors and warnings require an explicit level. Investigate `issues` (parse problems) and `hints?` (possible events found by text) separately. A missing count cannot establish that an application is healthy. Use SQL for application-specific checks or for a complete list of matches.
+
+The first check starts at the beginning. A final line without a newline waits for completion. A changed prefix, file replacement or parser change triggers a fresh count marked `reset`. Use `q0 watch -again app.log` to count again from the beginning. A truncated watch fails without moving its checkpoint.
+
+## Reuse delivered lines
+
+```sh
+q0 -session demo -r 1:30 app.log
+q0 -session demo -r 21:40 app.log
+q0 -session demo -again -r 1:30 app.log
+```
+
+If all 40 lines exist, the second command returns `seen 21-30` and lines 31–40. The third returns the original range. Ranges, regular expressions, literal searches, exact filters and source definitions share coverage. Counts, SQL results, unverified candidates, `-changes` and `-full` bypass this omission.
+
+Use a different session per conversation. The CLI takes `-session`, then `Q0_SESSION`, then `CODEX_THREAD_ID`. Without a session the CLI returns repeated lines as usual. MCP uses a fresh scope per server process when none is configured. A shared server should receive an explicit `session` from each conversation. Use the same root, state directory and session to share progress across clients. Watch and incremental checkpoints are also scoped by session.
+
+`seen` records output, not a review decision. Use `-again` or `again: true` after context loss, client truncation or when verifying evidence. The CLI records a successful write. MCP records a prepared response and cannot confirm client receipt. A truncated result records no new ranges. Full content hashes protect against same-size rewrites. This costs local I/O even on a hit. Up to 128 disjoint intervals per file are tracked. Excess history can lead to repeated output. q0 stores fingerprints and coordinates, without a copy of the source.
+
+## Focus on a definition
+
+```sh
+q0 source score train.py utils.py
+q0 source Type.Method file.go
+q0 source -again score train.py utils.py
+```
+
+q0 returns a definition and the direct references it can resolve in the files you supply. The Go parser is built in. Python needs a local Python 3.8+ interpreter (`python.exe` on Windows, `python3` elsewhere). It parses UTF-8 source in isolated mode without running that source. Supply one language at a time. Narrow ambiguous names. Dynamic calls, transitive dependencies and files outside your selection may need separate checks.
+
+The default body budget is 240 lines and 24 KiB. Increase `-max-rows` or `-max-bytes` if you see `truncated`. Each definition appears whole or has an explicit status. When the selection is unchanged and fully covered, q0 can skip parsing it again.
+
 ## Search
 
 Use relative file names under `-root` (the current directory by default). Quote globs to let q0 expand them. Place options before the pattern and paths.
@@ -181,7 +221,7 @@ q0 query -changes -sql "SELECT line,message FROM logs WHERE level='ERROR'" app.l
 
 Repeat the same command after appending lines. The first run includes all newline-terminated lines. Subsequent runs pick up new complete lines for that file, parser, and SQL. A trailing partial line waits for a newline. Check `checkpoint_committed` before relying on the next run. Truncated results or a query that stops before the end can leave the checkpoint unchanged.
 
-The default change check uses file identity, size, modification time, and sampled content. For files that may be rewritten in place, use `-strict` consistently to verify the full prefix. This adds disk I/O.
+Watch, read tracking and session-scoped incremental reads check full content hashes. Other modes normally use file identity, size, modification time and sampled content. For files that may be rewritten in place, use `-strict` consistently to verify the full prefix. This adds disk I/O.
 
 ## MCP
 
@@ -201,6 +241,7 @@ Configure a stdio server with `q0` as the command. Replace the sample directory 
 On Windows, a path such as `C:/logs` works. Use an absolute executable path if the client cannot find `q0`.
 
 - `log_inspect` accepts `{"paths":["app.log"],"quick":true}`. Omit `quick` to compute counts.
+- Start with `log_query` and `{"paths":["app.log"],"watch":true}`. Inspect selected lines with `{"paths":["app.log"],"lines":"78:84"}` or a definition with `{"paths":["train.py","utils.py"],"symbol":"score"}`. Add `again: true` to replay a selection or restart a watch. Both tools accept `session`.
 - For a change report use `{"paths":["app.log"],"delta":true}` with `log_inspect`. Add `summary: true` to request a model summary. Neither option works with `quick`.
 - Both tools accept `infer: true`. With `embedded` the client can trigger the one-time model download. Use `off` for a strictly model-free server.
 - `log_query` accepts `{"paths":["app.log"],"sql":"SELECT level,count(*) FROM logs GROUP BY level"}`. Optional fields include `changes`, `pattern`, `max_rows` and `max_bytes`.

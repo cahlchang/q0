@@ -108,6 +108,9 @@ type source struct {
 	last                       point
 	skipped, done, reused, hot bool
 	read, seek                 int64
+	reset                      bool
+	seen                       *readView
+	watch                      *watchStats
 }
 
 func (s *store) paths(patterns []string) ([]string, error) {
@@ -191,6 +194,10 @@ func (a *source) status(old stamp) (same, grown bool, err error) {
 }
 
 func (s *store) open(ctx context.Context, path, expr, delta string, re *regexp.Regexp, describe bool, hints map[string]string) (*source, error) {
+	return s.openVerified(ctx, path, expr, delta, re, describe, hints, s.strict)
+}
+
+func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *regexp.Regexp, describe bool, hints map[string]string, strict bool) (*source, error) {
 	name := filepath.FromSlash(path)
 	fi, err := s.root.Stat(name)
 	if err != nil {
@@ -232,11 +239,11 @@ func (s *store) open(ctx context.Context, path, expr, delta string, re *regexp.R
 		return fail(err)
 	}
 	prev := a.meta.Stamp
-	st := stamp{ID: id, Size: info.Size(), Modified: info.ModTime().UnixNano(), Strict: s.strict}
-	if !s.strict && st.matches(prev) {
+	st := stamp{ID: id, Size: info.Size(), Modified: info.ModTime().UnixNano(), Strict: strict}
+	if !strict && st.matches(prev) {
 		st.Hash = prev.Hash
 	} else {
-		st.Hash, err = fingerprint(f, st.Size, s.strict)
+		st.Hash, err = fingerprint(f, st.Size, strict)
 		if err != nil {
 			return fail(err)
 		}
@@ -270,6 +277,7 @@ func (s *store) open(ctx context.Context, path, expr, delta string, re *regexp.R
 		}
 		a.cursorParser = mark.Parser
 		a.skipped = sameCursor
+		a.reset = a.oldCursor != nil && !sameCursor && !appendCursor
 		if sameCursor || appendCursor {
 			a.from = mark.Next
 		}
@@ -278,7 +286,7 @@ func (s *store) open(ctx context.Context, path, expr, delta string, re *regexp.R
 	a.hot = st.Size >= hotSize && a.meta.Uses >= 2
 	needsHeader := a.meta.Kind == "csv" || a.meta.Kind == "tsv"
 	statsReady := describe && a.meta.Stats != nil && a.meta.Stats.Next.Offset == st.Size
-	if same && a.meta.Kind != "" && (a.skipped || statsReady || !needsHeader) {
+	if same && a.meta.Kind != "" && (statsReady || !needsHeader) {
 		a.parse = parser{name: a.meta.Kind, custom: re}
 		a.reused = true
 	} else {

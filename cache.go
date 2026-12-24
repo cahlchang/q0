@@ -25,6 +25,7 @@ type store struct {
 	db         *sql.DB
 	root       *os.Root
 	dir, state string
+	session    string
 	ttl        time.Duration
 	strict     bool
 	model      provider

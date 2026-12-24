@@ -13,6 +13,13 @@ import (
 // Render only after the scan, verification and checkpoint commit. No output
 // preference is part of a query checkpoint or the model's cache key.
 func compact(r result, in request, inspect, search bool, providerName string) string {
+	if len(r.Code) > 0 {
+		return renderCode(r)
+	}
+	if in.Watch {
+		return renderWatch(r)
+	}
+	search = search || in.Lines != ""
 	var out []string
 	if r.Truncated {
 		out = append(out, "truncated")
@@ -35,6 +42,9 @@ func compact(r result, in request, inspect, search bool, providerName string) st
 	}
 	for _, f := range r.Files {
 		var parts []string
+		if f.Seen != "" {
+			parts = append(parts, "seen "+f.Seen)
+		}
 		if inspect {
 			if !in.Delta || in.Detail {
 				parts = append(parts, f.Format)
@@ -107,7 +117,7 @@ func compact(r result, in request, inspect, search bool, providerName string) st
 				out = append(out, oneLine(f.Condition))
 			}
 		}
-		if len(rows) == 0 {
+		if len(rows) == 0 && !slices.ContainsFunc(r.Files, func(f report) bool { return f.Seen != "" }) {
 			if r.Filter != nil && r.Filter.Pending {
 				out = append(out, "no candidates")
 			} else {

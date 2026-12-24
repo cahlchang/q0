@@ -11,6 +11,7 @@ import (
 )
 
 type inspection struct {
+	Session string   `json:"session,omitempty" jsonschema:"Read scope"`
 	Paths   []string `json:"paths" jsonschema:"Relative paths/globs"`
 	Delta   bool     `json:"delta,omitempty" jsonschema:"Since last delta, complete lines"`
 	Quick   bool     `json:"quick,omitempty" jsonschema:"Sample fields only"`
@@ -22,6 +23,13 @@ type inspection struct {
 }
 
 type request struct {
+	Session  string `json:"session,omitempty" jsonschema:"Read scope"`
+	Again    bool   `json:"again,omitempty" jsonschema:"Replay seen lines"`
+	Lines    string `json:"lines,omitempty" jsonschema:"Range FIRST:LAST"`
+	Watch    bool   `json:"watch,omitempty" jsonschema:"Log counts and last anomaly lines since prior watch"`
+	Symbol   string `json:"symbol,omitempty" jsonschema:"Go/Python definition and direct dependencies"`
+	lineRows bool
+	span     interval
 	Infer    bool     `json:"infer,omitempty" jsonschema:"With permission: model parses masked samples"`
 	Delta    bool     `json:"-"`
 	Quick    bool     `json:"-"`
@@ -45,6 +53,8 @@ type counts struct {
 }
 
 type report struct {
+	Seen    string      `json:"seen,omitempty"`
+	Watch   *watchStats `json:"watch,omitempty"`
 	Rule    *ruleReport `json:"parser,omitempty"`
 	Delta   *difference `json:"delta,omitempty"`
 	Fields  []string    `json:"field_names,omitempty"`
@@ -61,6 +71,8 @@ type report struct {
 	Stats   *counts     `json:"stats,omitempty"`
 }
 type result struct {
+	deliver   []change
+	Code      []definition  `json:"definitions,omitempty"`
 	Filter    *filterReport `json:"filter,omitempty"`
 	Brief     string        `json:"brief,omitempty"`
 	pending   []change
@@ -136,6 +148,18 @@ func (a *source) inspect(ctx context.Context) error {
 }
 
 func (s *store) run(ctx context.Context, in request, describe, explain bool) (result, error) {
+	if in.Session == "" {
+		in.Session = s.session
+	}
+	if strings.ContainsRune(in.Session, 0) || (in.Session != "" && strings.TrimSpace(in.Session) == "") {
+		return result{}, errors.New("invalid session")
+	}
+	if err := prepareMode(&in, describe); err != nil {
+		return result{}, err
+	}
+	if in.Symbol != "" {
+		return s.sourceCode(ctx, in)
+	}
 	var filter *filterReport
 	if in.Filter != "" || in.Review {
 		if describe || in.SQL != "" || strings.TrimSpace(in.Filter) == "" {
@@ -146,6 +170,7 @@ func (s *store) run(ctx context.Context, in request, describe, explain bool) (re
 		if err != nil {
 			return result{}, err
 		}
+		in.lineRows = !filter.Pending
 	}
 	out, err := s.scan(ctx, in, describe, explain)
 	if err != nil {
@@ -256,7 +281,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	if err = s.prune(ctx); err != nil {
 		return out, err
 	}
-	t := &table{ctx: ctx, strictLevel: in.Filter != ""}
+	t := &table{ctx: ctx, strictLevel: in.Filter != "" || in.Watch}
 	defer func() {
 		for _, a := range t.files {
 			a.f.Close()
@@ -270,9 +295,13 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 		if t.strictLevel {
 			delta = "filter:v1:" + delta
 		}
+		if in.Session != "" {
+			delta = "scoped:" + digest(in.Session, delta)
+		}
 	}
 	for _, name := range names {
-		a, e := s.open(ctx, name, in.Pattern, delta, re, describe && !in.Delta, hints)
+		check := s.strict || in.tracking() || in.Watch || (in.Session != "" && (in.Changes || in.Delta))
+		a, e := s.openVerified(ctx, name, in.Pattern, delta, re, describe && !in.Delta, hints, check)
 		if e != nil {
 			return out, fmt.Errorf("%s: %w", name, e)
 		}
@@ -280,12 +309,18 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 		if e = s.choose(ctx, a, in.Infer, rules); e != nil {
 			return result{}, fmt.Errorf("%s: %w", name, e)
 		}
-		if in.Changes && a.cursorParser != a.parserID() {
+		if in.tracking() {
+			if e := s.loadView(ctx, in, a); e != nil {
+				return result{}, e
+			}
+		}
+		if in.Changes && (a.cursorParser != a.parserID() || in.Watch && in.Again) {
+			a.reset = a.oldCursor != nil
 			a.skipped = false
 			a.from = point{1, 0}
 		}
 		if in.Delta {
-			update, err := s.changesSince(ctx, a)
+			update, err := s.changesSince(ctx, a, in.Session)
 			if err != nil {
 				return result{}, err
 			}
@@ -306,7 +341,11 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 			}
 		}
 	}
-	if !describe {
+	if in.Watch {
+		if err = t.watchQuery(in, &out); err != nil {
+			return result{}, err
+		}
+	} else if !describe {
 		if err = t.query(in, &out); err != nil {
 			return result{}, err
 		}
@@ -323,9 +362,23 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	if in.Changes {
 		out.Advanced = &advance
 	}
+	if in.Watch {
+		if err := makeWatch(&out, t.files, in.MaxBytes); err != nil {
+			return result{}, err
+		}
+	}
 	var updates []change
 	for _, a := range t.files {
 		r := report{Rule: a.rule, Delta: a.diff, File: a.path, Format: a.parse.name, Size: a.meta.Stamp.Size, Scanned: a.read, Reused: a.reused, Cached: a.skipped, Seek: a.seek, Points: len(a.meta.Index)}
+		if in.Watch {
+			r.Watch = a.watch
+		}
+		if a.seen != nil {
+			r.Seen = a.seen.omitted.String()
+			if !out.Truncated && (a.rule == nil || !a.rule.Review) && !a.seen.overflow {
+				out.deliver = append(out.deliver, a.seen.update())
+			}
+		}
 		if describe {
 			r.Fields = a.meta.Names
 			if in.Delta {
@@ -343,7 +396,12 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 					pos = a.from
 				}
 				r.Held = pos.Offset < r.Size
-				updates = append(updates, change{a.cursorKey, checkpoint{Stamp: a.meta.Stamp, Next: pos, Parser: a.parserID()}, a.oldCursor, true})
+				mark := change{a.cursorKey, checkpoint{Stamp: a.meta.Stamp, Next: pos, Parser: a.parserID()}, a.oldCursor, true}
+				if in.Watch {
+					out.deliver = append(out.deliver, mark)
+				} else {
+					updates = append(updates, mark)
+				}
 			}
 		}
 		out.Files = append(out.Files, r)

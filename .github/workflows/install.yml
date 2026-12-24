@@ -25,6 +25,11 @@ jobs:
           "$(brew --prefix cahlchang/q0/q0)/libexec/q0-runtime/llama-completion" --version
           printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
           test "$(q0 -c WARN test.evt)" = 1
+          q0 watch -session smoke test.evt | grep -F 'errors 1 last=3'
+          test "$(q0 watch -session smoke test.evt)" = unchanged
+          q0 -session smoke -r 1:1 test.evt | grep -F '1:[WARN]'
+          test "$(q0 -session smoke -r 1:1 test.evt)" = 'seen 1'
+          q0 -session smoke -again -r 1:1 test.evt | grep -F '1:[WARN]'
           q0 inspect -full -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
           q0 query -filter level=ERROR test.evt | grep -F '3:[ERROR] pipe :: refused'
 
@@ -45,6 +50,11 @@ jobs:
         run: |
           printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
           test "$(./q0 -c WARN test.evt)" = 1
+          ./q0 watch -session smoke test.evt | grep -F 'errors 1 last=3'
+          test "$(./q0 watch -session smoke test.evt)" = unchanged
+          ./q0 -session smoke -r 1:1 test.evt | grep -F '1:[WARN]'
+          test "$(./q0 -session smoke -r 1:1 test.evt)" = 'seen 1'
+          ./q0 -session smoke -again -r 1:1 test.evt | grep -F '1:[WARN]'
           ./q0 inspect -full -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
           ./q0 query -filter level=ERROR test.evt | grep -F '3:[ERROR] pipe :: refused'
 
@@ -81,6 +91,11 @@ jobs:
           $app = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\q0.exe'
           '[WARN] web :: timeout', '[INFO] db :: start', '[ERROR] pipe :: refused' | Set-Content test.evt
           if ((& $app -c WARN test.evt) -ne '1') { throw 'Compact count failed' }
+          if ((& $app watch -session smoke test.evt) -notlike '*errors 1 last=3*') { throw 'Initial count failed' }
+          if ((& $app watch -session smoke test.evt) -ne 'unchanged') { throw 'Watch replay failed' }
+          if ((& $app -session smoke -r 1:1 test.evt) -notlike '1:*') { throw 'Line range failed' }
+          if ((& $app -session smoke -r 1:1 test.evt) -ne 'seen 1') { throw 'Coverage failed' }
+          if ((& $app -session smoke -again -r 1:1 test.evt) -notlike '1:*') { throw 'Replay failed' }
           $result = & $app inspect -full -infer test.evt | ConvertFrom-Json
           if ((& $app query -filter level=ERROR test.evt) -cnotcontains '3:[ERROR] pipe :: refused') { throw 'Filter failed' }
           if ($LASTEXITCODE -or $result.files[0].parser.by -ne 'Qwen3-0.6B-Q8_0') {

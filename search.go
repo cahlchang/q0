@@ -13,6 +13,9 @@ import (
 
 const usage = `q0 [-i] [-F] [-c] [--] PATTERN FILE...
 q0 -r FIRST:LAST FILE...
+q0 watch FILE... (counts and last anomaly lines since last check)
+q0 source NAME FILE... (Go or Python definition and direct dependencies)
+use -again to repeat lines in a session
 q0 inspect [-delta] [-summary] [-detail] FILE...
 q0 query (-sql SELECT | -filter CONDITION [-review]) FILE...
 q0 mcp -root DIR
@@ -34,6 +37,7 @@ func (s *searchFlags) flags(f *flag.FlagSet) {
 
 // Compile only a fixed SELECT. A search term is a quoted value, never SQL.
 func (s searchFlags) prepare(q *request) error {
+	q.lineRows = !s.count
 	selectSQL := "SELECT file,line,text FROM logs WHERE "
 	if s.count {
 		selectSQL = "SELECT count(*) FROM logs WHERE "
@@ -46,6 +50,7 @@ func (s searchFlags) prepare(q *request) error {
 			return errors.New("use -r FIRST:LAST FILE, with 1 <= FIRST <= LAST, without -i or -F")
 		}
 		q.SQL = selectSQL + fmt.Sprintf("line BETWEEN %d AND %d", first, last)
+		q.span = interval{first, last}
 		return nil
 	}
 	if len(q.Paths) < 2 || q.Paths[0] == "" || strings.ContainsRune(q.Paths[0], 0) {

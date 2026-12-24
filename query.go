@@ -233,14 +233,28 @@ func (t *table) query(in request, out *result) error {
 		out.Columns = append(out.Columns, stmt.ColumnName(i))
 	}
 	used := 0
-	for stmt.Step() {
-		if len(out.Rows) >= in.MaxRows {
-			out.Truncated = true
-			break
+	views := map[string]*readView{}
+	if in.tracking() {
+		for _, a := range t.files {
+			views[a.path] = a.seen
 		}
+	}
+	for stmt.Step() {
 		row := make([]any, len(out.Columns))
 		if err = stmt.Columns(row...); err != nil {
 			return err
+		}
+		if in.tracking() {
+			view := views[row[0].(string)]
+			n := row[1].(int64)
+			if view.hide(n, n) {
+				continue
+			}
+			view.add(n, n)
+		}
+		if len(out.Rows) >= in.MaxRows {
+			out.Truncated = true
+			break
 		}
 		data, e := json.Marshal(row)
 		if e != nil {

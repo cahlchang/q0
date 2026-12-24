@@ -63,8 +63,11 @@ type difference struct {
 	tally
 }
 
-func (s *store) changesSince(ctx context.Context, a *source) (change, error) {
+func (s *store) changesSince(ctx context.Context, a *source, session string) (change, error) {
 	key := "delta:" + digest(a.key)
+	if session != "" {
+		key = "delta:" + digest(a.key, session)
+	}
 	var old deltaMark
 	raw, err := s.get(ctx, key, &old)
 	if err != nil {
