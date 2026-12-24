@@ -1,0 +1,19 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.10.0.schema.json
+PackageIdentifier: cahlchang.q0
+PackageVersion: 1.3.0
+InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: q0.exe
+    PortableCommandAlias: q0
+Commands:
+  - q0
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-windows-amd64.zip
+    InstallerSha256: DEDB9EADA41658220C6AF7F63297340AB782D11F7F61A3FD77A8F2EB1509A981
+  - Architecture: arm64
+    InstallerUrl: https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-windows-arm64.zip
+    InstallerSha256: 6C6D2F9973D4518BAB8388E9CB552A3A7B797612A2C0BE1D85C742F46BCE04E8
+ManifestType: installer
+ManifestVersion: 1.10.0

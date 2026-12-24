@@ -1,0 +1,65 @@
+name: Check release installs
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  homebrew:
+    runs-on: macos-15
+    timeout-minutes: 10
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+    steps:
+      - name: Install from the repository tap
+        run: |
+          brew tap cahlchang/q0 https://github.com/cahlchang/q0.git
+          brew install cahlchang/q0/q0
+          brew test cahlchang/q0/q0
+          q0 version
+          "$(brew --prefix cahlchang/q0/q0)/libexec/q0-runtime/llama-completion" --version
+
+  portable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify the Linux archive and CPU runtime
+        run: |
+          base=https://github.com/cahlchang/q0/releases/latest/download
+          curl -fsSLO "$base/SHA256SUMS"
+          curl -fsSLO "$base/q0-linux-amd64.tar.gz"
+          sha256sum --check --ignore-missing SHA256SUMS
+          tar -xzf q0-linux-amd64.tar.gz
+          ./q0 version
+          LD_LIBRARY_PATH="$PWD/q0-runtime" ./q0-runtime/llama-completion --version
+
+  winget:
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - name: Prepare WinGet on the hosted runner
+        shell: pwsh
+        run: |
+          if (-not (Get-Command winget -ErrorAction SilentlyContinue)) {
+            Install-Module Microsoft.WinGet.Client -Repository PSGallery -Scope CurrentUser -Force
+            Repair-WinGetPackageManager -AllUsers
+          }
+          winget --version
+      - name: Install from the release manifests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          Invoke-WebRequest https://github.com/cahlchang/q0/releases/latest/download/q0-winget.zip -OutFile .\q0-winget.zip
+          Expand-Archive .\q0-winget.zip -DestinationPath .\q0-winget
+          winget validate --manifest .\q0-winget
+          winget settings --enable LocalManifestFiles
+          winget install --manifest .\q0-winget --scope user --disable-interactivity --accept-source-agreements
+          $links = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links'
+          $app = Get-Item -LiteralPath (Join-Path $links 'q0.exe')
+          & $app.FullName version
+          $package = Split-Path -Parent $app.ResolvedTarget
+          & (Join-Path $package 'q0-runtime\llama-completion.exe') --version

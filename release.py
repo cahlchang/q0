@@ -1,0 +1,183 @@
+"""Build q0 archives and both package-manager definitions from the same files."""
+from pathlib import Path
+import gzip
+import hashlib
+import io
+import os
+import re
+import subprocess
+import tarfile
+import urllib.request
+import zipfile
+
+ROOT = Path(__file__).resolve().parent
+OUT = ROOT / "dist"
+CACHE = Path(os.environ.get("Q0_BUILD_CACHE", OUT / "cache"))
+VERSION = "1.3.0"
+PROJECT = "https://github.com/cahlchang/q0"
+URL = f"{PROJECT}/releases/download/v{VERSION}"
+ENGINE = "b13000"
+SHA = {
+    "macos-arm64": "45beee869ac4b17626406e58dfc8bc94935aabe34551b235fd1fbf3f67e6fca2",
+    "macos-x64": "bfb6da6661087f965e53f23b3de8819f4a0bc64e4181c18da30160a2cad8af6e",
+    "ubuntu-arm64": "73e2bfccacd7c951a93fb56d5d068c8600710b2347c72c47556414d849de1a5a",
+    "ubuntu-x64": "a36d4c8c7e7cd80f6bef6d99289a6141d5adc6810c3854eaf3e0fe193179ed7a",
+    "win-cpu-arm64": "e32daca654e0ef4e75fa2de152b500c510a228a95481b6a03fb9c68529b78620",
+    "win-cpu-x64": "1aede794052099e77726f36176073ed263c1dd266462ca65d677483db0d59555"
+}
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def runtime(target):
+    suffix = ".zip" if target.startswith("win") else ".tar.gz"
+    name = f"llama-{ENGINE}-bin-{target}{suffix}"
+    path = CACHE / name
+    if not path.is_file():
+        url = f"https://github.com/ggml-org/llama.cpp/releases/download/{ENGINE}/{name}"
+        with urllib.request.urlopen(url, timeout=120) as response:
+            data = response.read()
+        if digest(data) != SHA[target]:
+            raise ValueError(f"bad download for {name}")
+        path.write_bytes(data)
+    if digest(path.read_bytes()) != SHA[target]:
+        raise ValueError(f"invalid cached runtime {path}")
+    if suffix == ".zip":
+        with zipfile.ZipFile(path) as archive:
+            for n in archive.namelist():
+                if "/" in n or "\\" in n:
+                    continue
+                if n in {"llama-completion.exe", "llama-completion-impl.dll", "llama-common.dll",
+                         "mtmd.dll", "llama.dll", "libomp.dll", "LICENSE-LLVM-OpenMP",
+                         "ggml.dll", "ggml-base.dll"} or re.fullmatch("ggml-cpu[-.a-z0-9]*[.]dll", n):
+                    yield n, archive.read(n), ""
+    else:
+        with tarfile.open(path) as archive:
+            for member in archive:
+                n = Path(member.name).name
+                if not (n in {"llama-completion", "LICENSE"} or re.match(
+                        r"lib(ggml|llama|mtmd).*\.(dylib|so)(\.\d+)*$", n)):
+                    continue
+                if "-rpc" in n or ("-impl" in n and "-completion-impl" not in n):
+                    continue
+                if member.issym():
+                    link = member.linkname
+                    if Path(link).name != link or not link.startswith("lib"):
+                        raise ValueError("invalid library link")
+                    yield n, b"", link
+                elif member.isfile():
+                    yield n, archive.extractfile(member).read(), ""
+
+
+def package(target):
+    platform, arch = target.split("-")
+    system = {"win-cpu": "windows", "macos": "darwin", "ubuntu": "linux"}
+    osname = next(k for k, v in system.items() if v == platform)
+    engine = osname + "-" + ("x64" if arch == "amd64" else arch)
+    win = platform == "windows"
+    exe = "q0.exe" if win else "q0"
+    binary = CACHE / f"{target}-{exe}"
+    env = dict(os.environ, CGO_ENABLED="0", GOOS=platform, GOARCH=arch, GOWORK="off", GOFLAGS="")
+    subprocess.run(["go", "build", "-p", "6", "-mod=readonly", "-trimpath", "-buildvcs=false",
+                    "-ldflags=-s -w", "-o", str(binary), "."], cwd=ROOT, env=env, check=True)
+    files = {exe: (binary.read_bytes(), "")}
+    for n in ["LICENSE", "THIRD_PARTY.txt", "README.md"]:
+        files[n] = ((ROOT / n).read_bytes().replace(b"\r\n", b"\n"), "")
+    for n, data, link in runtime(engine):
+        files[f"q0-runtime/{n}"] = data, link
+    if "q0-runtime/llama-completion" + (".exe" if win else "") not in files:
+        raise ValueError("engine missing")
+    for data, link in files.values():
+        if link and "q0-runtime/" + link not in files:
+            raise ValueError(f"dangling library {link}")
+    name = "q0-" + target + (".zip" if win else ".tar.gz")
+    path = OUT / name
+    if win:
+        with zipfile.ZipFile(path, "w") as z:
+            for n, (data, _) in sorted(files.items()):
+                z.writestr(zipfile.ZipInfo(n), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+    else:
+        with path.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", filename="",
+                                                    mtime=0, compresslevel=6) as gz, tarfile.open(
+                mode="w|", fileobj=gz, format=tarfile.USTAR_FORMAT) as t:
+            for n, (data, link) in sorted(files.items()):
+                info = tarfile.TarInfo(n)
+                info.mode = 0o755 if n == exe or n.startswith("q0-runtime/") else 0o644
+                if link:
+                    info.type = tarfile.SYMTYPE
+                    info.linkname = link
+                info.size = len(data)
+                t.addfile(info, io.BytesIO(data))
+    print(name, len(files), flush=True)
+    return name, digest(path.read_bytes())
+
+
+def definitions(assets):
+    formula = [
+        'class Q0 < Formula',
+        '  desc "Query log files with SQLite and summarize changes locally"',
+        f'  homepage "{PROJECT}"',
+        f'  version "{VERSION}"',
+        '  license "MIT"',
+    ]
+    for platform, os_block in [("darwin", "macos"), ("linux", "linux")]:
+        formula.extend(["", f"  on_{os_block} do"])
+        for arch, cpu in [("arm64", "arm"), ("amd64", "intel")]:
+            name, sha = assets[platform + "-" + arch]
+            formula.extend([f"    on_{cpu} do", f'      url "{URL}/{name}"',
+                            f'      sha256 "{sha}"', "    end"])
+        formula.append("  end")
+    formula.extend(["", "  def install", '    libexec.install "q0", "q0-runtime"',
+                    '    bin.install_symlink libexec/"q0"', '    doc.install "THIRD_PARTY.txt"',
+                    "  end", "", "  test do", '    assert_equal version.to_s, shell_output("#{bin}/q0 version").strip',
+                    '    (testpath/"events.log").write "INFO start\\nERROR timeout\\n"',
+                    '    assert_equal "[1]", shell_output("#{bin}/q0 -c ERROR events.log").strip',
+                    '    assert_predicate libexec/"q0-runtime/llama-completion", :executable?',
+                    "  end", "end", ""])
+    (ROOT / "Formula").mkdir(exist_ok=True)
+    (ROOT / "Formula/q0.rb").write_bytes("\n".join(formula).encode())
+    common = f"PackageIdentifier: cahlchang.q0\nPackageVersion: {VERSION}\n"
+    metadata = f"""PackageLocale: en-US
+Publisher: cahlchang
+PackageName: q0
+License: MIT
+LicenseUrl: {PROJECT}/blob/v{VERSION}/LICENSE
+PackageUrl: {PROJECT}
+ShortDescription: Query log files with SQLite and summarize changes locally.
+"""
+    manifest = """InstallerType: zip
+NestedInstallerType: portable
+NestedInstallerFiles:
+  - RelativeFilePath: q0.exe
+    PortableCommandAlias: q0
+Commands:
+  - q0
+Installers:
+"""
+    for arch, machine in [("amd64", "x64"), ("arm64", "arm64")]:
+        name, sha = assets["windows-" + arch]
+        manifest += f"  - Architecture: {machine}\n    InstallerUrl: {URL}/{name}\n    InstallerSha256: {sha.upper()}\n"
+    documents = [
+        ("cahlchang.q0.yaml", "version", "DefaultLocale: en-US\n"),
+        ("cahlchang.q0.installer.yaml", "installer", manifest),
+        ("cahlchang.q0.locale.en-US.yaml", "defaultLocale", metadata),
+    ]
+    (ROOT / "winget").mkdir(exist_ok=True)
+    with zipfile.ZipFile(OUT / "q0-winget.zip", "w") as z:
+        for filename, kind, fields in documents:
+            schema = f"https://aka.ms/winget-manifest.{kind}.1.10.0.schema.json"
+            header = f"# yaml-language-server: $schema={schema}\n"
+            data = (header + common + fields + f"ManifestType: {kind}\nManifestVersion: 1.10.0\n").encode()
+            (ROOT / "winget" / filename).write_bytes(data)
+            z.writestr(zipfile.ZipInfo(filename), data)
+    entries = list(assets.values()) + [("q0-winget.zip", digest((OUT / "q0-winget.zip").read_bytes()))]
+    (OUT / "SHA256SUMS").write_bytes("".join(f"{v}  {k}\n" for k, v in entries).encode())
+
+
+if __name__ == "__main__":
+    OUT.mkdir(exist_ok=True)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    targets = [p + "-" + a for p in ["windows", "darwin", "linux"] for a in ["amd64", "arm64"]]
+    definitions({target: package(target) for target in targets})

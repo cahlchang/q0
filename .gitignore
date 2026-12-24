@@ -1,0 +1,16 @@
+# Local state, input files and credentials
+.logsql/
+*.sqlite3
+*.sqlite3-*
+*.log
+.env
+.env.*
+
+# Local builds
+/q0
+/q0.exe
+/dist/
+*.test
+*.test.exe
+/coverage.out
+.DS_Store
