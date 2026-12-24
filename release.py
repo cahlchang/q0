@@ -13,7 +13,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "dist"
 CACHE = Path(os.environ.get("Q0_BUILD_CACHE", OUT / "cache"))
-VERSION = "1.3.0"
+VERSION = "1.3.1"
 PROJECT = "https://github.com/cahlchang/q0"
 URL = f"{PROJECT}/releases/download/v{VERSION}"
 ENGINE = "b13000"
@@ -60,7 +60,11 @@ def runtime(target):
                 if not (n in {"llama-completion", "LICENSE"} or re.match(
                         r"lib(ggml|llama|mtmd).*\.(dylib|so)(\.\d+)*$", n)):
                     continue
-                if "-rpc" in n or ("-impl" in n and "-completion-impl" not in n):
+                # Both Mac executables link this dylib at load time, even on CPU.
+                # The RPC server is a separate executable and is never packaged.
+                if "-rpc" in n and not target.startswith("macos-"):
+                    continue
+                if "-impl" in n and "-completion-impl" not in n:
                     continue
                 if member.issym():
                     link = member.linkname
@@ -89,6 +93,8 @@ def package(target):
         files[f"q0-runtime/{n}"] = data, link
     if "q0-runtime/llama-completion" + (".exe" if win else "") not in files:
         raise ValueError("engine missing")
+    if platform == "darwin" and "q0-runtime/libggml-rpc.1.dylib" not in files:
+        raise ValueError("missing macOS link dependency")
     for data, link in files.values():
         if link and "q0-runtime/" + link not in files:
             raise ValueError(f"dangling library {link}")

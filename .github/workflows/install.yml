@@ -20,7 +20,11 @@ jobs:
           brew install cahlchang/q0/q0
           brew test cahlchang/q0/q0
           q0 version
+      - name: Load the Mac runtime and infer a layout
+        run: |
           "$(brew --prefix cahlchang/q0/q0)/libexec/q0-runtime/llama-completion" --version
+          printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
+          q0 inspect -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
 
   portable:
     runs-on: ubuntu-24.04
@@ -35,6 +39,10 @@ jobs:
           tar -xzf q0-linux-amd64.tar.gz
           ./q0 version
           LD_LIBRARY_PATH="$PWD/q0-runtime" ./q0-runtime/llama-completion --version
+      - name: Infer a layout with the Linux runtime
+        run: |
+          printf '[WARN] web :: timeout\n[INFO] db :: start\n[ERROR] pipe :: refused\n' > test.evt
+          ./q0 inspect -infer test.evt | grep '"by":"Qwen3-0.6B-Q8_0"'
 
   winget:
     runs-on: windows-2025
@@ -63,3 +71,12 @@ jobs:
           & $app.FullName version
           $package = Split-Path -Parent $app.ResolvedTarget
           & (Join-Path $package 'q0-runtime\llama-completion.exe') --version
+      - name: Infer a layout via the WinGet link
+        shell: pwsh
+        run: |
+          $app = Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\q0.exe'
+          '[WARN] web :: timeout', '[INFO] db :: start', '[ERROR] pipe :: refused' | Set-Content test.evt
+          $result = & $app inspect -infer test.evt | ConvertFrom-Json
+          if ($LASTEXITCODE -or $result.files[0].parser.by -ne 'Qwen3-0.6B-Q8_0') {
+            throw 'Embedded inference failed'
+          }

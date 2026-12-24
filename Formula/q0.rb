@@ -1,28 +1,28 @@
 class Q0 < Formula
   desc "Query log files with SQLite and summarize changes locally"
   homepage "https://github.com/cahlchang/q0"
-  version "1.3.0"
+  version "1.3.1"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-darwin-arm64.tar.gz"
-      sha256 "41d13d9b19d91c05a622e58f25c767652997e9fa50d5388c095f4d30cfbbfaa0"
+      url "https://github.com/cahlchang/q0/releases/download/v1.3.1/q0-darwin-arm64.tar.gz"
+      sha256 "f455fd339b474e21675c5c68c899e00d97b9f9948c12ab5295d0f3f474b0aa86"
     end
     on_intel do
-      url "https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-darwin-amd64.tar.gz"
-      sha256 "ccf3fe2bea1a8d2b072684403e7f8f45f4ca18c95f1c138a13142c3244699453"
+      url "https://github.com/cahlchang/q0/releases/download/v1.3.1/q0-darwin-amd64.tar.gz"
+      sha256 "d1c68e158065a4d43231e15f1ce43446143ce0a5257f4cc73cbaa963ff6586d5"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-linux-arm64.tar.gz"
-      sha256 "c49160e17ed4bf8b64df6c571815dbcdf28a4f59cf664826a4437842c266e268"
+      url "https://github.com/cahlchang/q0/releases/download/v1.3.1/q0-linux-arm64.tar.gz"
+      sha256 "5eab9d74cd93a2caac7a26aa321012d83ff380412debf07785eb955ce0d9b926"
     end
     on_intel do
-      url "https://github.com/cahlchang/q0/releases/download/v1.3.0/q0-linux-amd64.tar.gz"
-      sha256 "408b02ffa01e25d026139ee1ffaca46cb4baab92d5de3c21d91cefbbe4e51d9b"
+      url "https://github.com/cahlchang/q0/releases/download/v1.3.1/q0-linux-amd64.tar.gz"
+      sha256 "08b18f0a0485af66bf9ec9ef961dca0d1d39a2d4280747ad5d570f05767c0c6c"
     end
   end
 

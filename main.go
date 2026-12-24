@@ -13,7 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-const version = "1.3.0"
+const version = "1.3.1"
 
 // An installed CLI can share its MCP server's state with -ldflags -X.
 // Portable builds keep the per-root default.
