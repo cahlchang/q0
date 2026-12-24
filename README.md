@@ -277,15 +277,22 @@ By default, q0 returns up to 40 rows and 16,384 bytes of row data measured as JS
 Use `-filter` in place of `-sql`. A complete explicit condition runs locally without a model.
 
 ```sh
-q0 query -filter 'contains "timeout"' app.log
-q0 query -filter 'excludes "retry"' app.log
-q0 query -filter 'level=ERROR' app.log
-# Japanese literal conditions are also supported.
-q0 query -filter 'ERRORレベルで「timeout」を含む行' app.log
-q0 query -filter '「timeout」を含み、「retry」を含まない行' app.log
+q0 query -filter 'contains "timeout"' examples/checkout.logfmt
+q0 query -filter 'excludes "retry"' examples/checkout.logfmt
+q0 query -filter 'level=ERROR' examples/checkout.logfmt
 ```
 
 Literal tests match the exact case anywhere in the raw line, including negated messages. A severity filter requires one recognized top-level severity field or a leading level token such as `[ERROR]`, optionally after a timestamp. It skips conflicting or ambiguous evidence. Ordinary SQL `level` and inspection counts can also use words inside messages. Use explicit conditions or SQL for incremental checks.
+
+Use SQL to combine conditions. Both queries find the failed write on line 3 of the sample.
+
+```sh
+# Find errors that mention a timeout.
+q0 query -sql "select line,text from logs where level='ERROR' and instr(text,'timeout')>0" examples/checkout.logfmt
+
+# Find timeouts outside retry messages.
+q0 query -sql "select line,text from logs where instr(text,'timeout')>0 and instr(text,'retry')=0" examples/checkout.logfmt
+```
 
 For other wording, the embedded model suggests up to three English search terms from the query alone. q0 uses fixed, ASCII case-insensitive substring tests joined by OR. No log lines enter this prompt. The local state caches terms by model and query digest. The first use may download weights. Use `-provider off` to reject requests that need suggestions.
 
