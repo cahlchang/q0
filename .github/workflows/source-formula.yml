@@ -1,0 +1,36 @@
+name: Test the Homebrew source formula
+
+on:
+  push:
+    branches: [main]
+    paths: [packaging/homebrew/q0.rb, .github/workflows/source-formula.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: Homebrew/actions/setup-homebrew@3d2e7cbe36ee0f57b6c53c886b8e7a3cdaf26de8
+      - name: Build the tagged source in a temporary tap
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: "1"
+        run: |
+          set -euo pipefail
+          brew tap-new --no-git cahlchang/source-test
+          target="$(brew --repository cahlchang/source-test)/Formula"
+          mkdir -p "$target"
+          cp packaging/homebrew/q0.rb "$target/"
+          brew install --build-from-source cahlchang/source-test/q0
+          brew test cahlchang/source-test/q0
+          "$(brew --prefix llama.cpp)/bin/llama-completion" --version
