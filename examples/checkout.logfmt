@@ -1,0 +1,6 @@
+level=INFO service=api msg="checkout started"
+level=INFO service=db msg="transaction opened"
+level=ERROR service=db msg="write timeout"
+level=WARN service=api msg="retry scheduled"
+level=INFO service=db msg="commit succeeded"
+level=INFO service=api msg="checkout complete"
