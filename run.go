@@ -148,6 +148,9 @@ func (a *source) inspect(ctx context.Context) error {
 }
 
 func (s *store) run(ctx context.Context, in request, describe, explain bool) (result, error) {
+	if s.mcpMode && (in.MaxRows > maxReplyRows || in.MaxBytes > maxReplyBytes || len(in.SQL) > maxQueryBytes) {
+		return result{}, errors.New("MCP request exceeds query or response limits")
+	}
 	if s.model.name == "off" {
 		if explain {
 			return result{}, errors.New("model summaries disabled")
@@ -289,7 +292,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	if err = s.prune(ctx); err != nil {
 		return out, err
 	}
-	t := &table{ctx: ctx, strictLevel: in.Filter != "" || in.Watch}
+	t := &table{ctx: ctx, strictLevel: in.Filter != "" || in.Watch, mcpMode: s.mcpMode}
 	defer func() {
 		for _, a := range t.files {
 			a.f.Close()
@@ -348,6 +351,11 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 				a.diff.add(prior, -1)
 			}
 		}
+	}
+	if s.mcpMode && !describe {
+		var cancel context.CancelFunc
+		t.ctx, cancel = context.WithTimeout(ctx, s.sqlTimeout)
+		defer cancel()
 	}
 	if in.Watch {
 		if err = t.watchQuery(in, &out); err != nil {

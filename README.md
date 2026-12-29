@@ -227,6 +227,16 @@ The client needs a Node.js runtime to launch the bundled executable for Windows,
 
 ### Connect an installed CLI
 
+To review only selected logs without writing tracking data to disk, start the server with the following options.
+
+```sh
+q0 mcp -root /path/to/project -provider off -memory -allow 'logs/*.log' -sql-timeout 10s
+```
+
+Repeat `-allow` for more paths. MCP excludes dot-prefixed paths, links and common credential files. Use `-deny-content` with a Go regular expression to reject additional sensitive lines. These checks cannot find every secret. The [security guide](SECURITY.md#trust-boundary) lists the built-in restrictions and resource limits. Compact MCP results have an untrusted-data header and a `| ` prefix per line. Use `full: true` for the existing JSON schema. Keep tool results separate from instructions and require independent approval for actions.
+
+For custom clients, the [Python host example](examples/host.py) asks a trusted callback to approve the exact request before sending it to a pinned q0 connection. It passes a single text block to the model as tool data and rejects unexpected results. Apply independent approval to each follow-up action. Test the example with `python examples/test_host.py`.
+
 Point your client at a directory that contains only files you intend to share. For a client that uses `mcpServers`, add this entry to its configuration. The example disables model requests inside q0.
 
 ```json
@@ -419,6 +429,8 @@ q0 model use default
 The CLI and MCP share this per-user selection. Set `Q0_MODEL_HOME` to an absolute directory to isolate the selection and weights. Use `-provider off` to disable model requests.
 
 ## Local state and optional summaries
+
+This source version encrypts stored record contents with a per-user key. The desktop launcher uses the same account configuration. For plaintext caches from older releases, stop earlier clients and follow the [one-time upgrade](SECURITY.md#upgrade-an-older-cache) before sharing state. You can select another private directory or use `-memory` to leave the old database untouched. Memory-only history lasts for one process and cannot be shared across CLI invocations.
 
 q0 keeps metadata in `.logsql/state.sqlite3` under the root by default. Set `-state` to a private, trusted directory for read-only or shared input folders. State includes format hints, field names, fingerprints, counts, checkpoints, and any generated summaries. Repeated scans of files of at least 1 MiB can maintain up to 256 line offsets per file. Unused records expire after 30 days by default, configurable with `-ttl-days`. Keep this directory out of version control.
 

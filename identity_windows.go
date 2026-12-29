@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"syscall"
@@ -10,6 +11,32 @@ import (
 )
 
 const windowsACL = true
+
+func linkedPath(fi os.FileInfo) bool {
+	d, ok := fi.Sys().(*syscall.Win32FileAttributeData)
+	return !ok || d.FileAttributes&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0
+}
+
+// The protected directory DACL and current-user DPAPI protect the key on Windows.
+func privateOwner(os.FileInfo) bool { return true }
+
+func wrapKey(key []byte, protect bool) ([]byte, error) {
+	in := windows.DataBlob{Size: uint32(len(key)), Data: &key[0]}
+	var out windows.DataBlob
+	var err error
+	if protect {
+		err = windows.CryptProtectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	} else {
+		err = windows.CryptUnprotectData(&in, nil, nil, 0, nil, windows.CRYPTPROTECT_UI_FORBIDDEN, &out)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer windows.LocalFree(windows.Handle(unsafe.Pointer(out.Data)))
+	b := unsafe.Slice(out.Data, out.Size)
+	defer clear(b)
+	return bytes.Clone(b), nil
+}
 
 // os.Mkdir's permission bits do not restrict Windows ACLs. Create the
 // directory with a protected DACL inherited only by its own children.

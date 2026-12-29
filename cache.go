@@ -23,6 +23,11 @@ type store struct {
 	inference  sync.Mutex
 	summaries  sync.Mutex
 	db         *sql.DB
+	key        []byte
+	mcpMode    bool
+	policy     filePolicy
+	deny       contentPolicy
+	sqlTimeout time.Duration
 	root       *os.Root
 	dir, state string
 	session    string
@@ -41,6 +46,13 @@ func digest(parts ...string) string {
 }
 
 func newStore(dir, state string, days int) (*store, error) {
+	return openStore(dir, state, days, false, false)
+}
+
+func openStore(dir, state string, days int, memory, upgrade bool) (*store, error) {
+	if memory && (state != "" || upgrade) {
+		return nil, errors.New("-memory cannot use a state directory or upgrade")
+	}
 	if days < 1 || days > 36500 {
 		return nil, errors.New("ttl-days must be 1..36500")
 	}
@@ -57,31 +69,22 @@ func newStore(dir, state string, days int) (*store, error) {
 		return nil, err
 	}
 	fail := func(e error) (*store, error) { root.Close(); return nil, e }
-	if state == "" {
-		state = filepath.Join(dir, ".logsql")
-	}
-	state, err = filepath.Abs(state)
-	if err != nil {
-		return fail(err)
-	}
-	if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
-		return fail(err)
-	}
-	if err := mkdirPrivate(state); err != nil && !errors.Is(err, os.ErrExist) {
-		return fail(err)
-	}
-	fi, err := os.Lstat(state)
-	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0022 != 0 && !windowsACL {
-		return fail(errors.New("use a trusted, private state directory without links or shared write access"))
-	}
-	state, err = filepath.EvalSymlinks(state)
-	if err != nil {
-		return fail(err)
-	}
-	path := filepath.Join(state, "state.sqlite3")
-	for _, suffix := range []string{"-journal", "-wal", "-shm", ""} {
-		if err := checkStateFile(path+suffix, suffix == ""); err != nil {
+	path := ":memory:"
+	if !memory {
+		state, err = stateDirectory(dir, state)
+		if err != nil {
 			return fail(err)
+		}
+		path = filepath.Join(state, "state.sqlite3")
+		for _, suffix := range []string{"-journal", "-wal", "-shm", ""} {
+			if err := checkStateFile(path+suffix, suffix == "" && !upgrade); err != nil {
+				return fail(err)
+			}
+		}
+		if upgrade {
+			if _, err := os.Stat(path); err != nil {
+				return fail(err)
+			}
 		}
 	}
 	db, err := driver.Open(path, func(c *sqlite.Conn) error {
@@ -94,12 +97,33 @@ func newStore(dir, state string, days int) (*store, error) {
 		return fail(err)
 	}
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec("CREATE TABLE IF NOT EXISTS cache(k TEXT PRIMARY KEY, body BLOB NOT NULL, seen INTEGER NOT NULL) WITHOUT ROWID; CREATE INDEX IF NOT EXISTS last_seen ON cache(seen)")
-	if err != nil {
-		db.Close()
-		return fail(err)
+	s := &store{root: root, db: db, dir: dir, state: state, ttl: time.Duration(days) * 24 * time.Hour}
+	if err := s.initCache(upgrade); err != nil {
+		s.close()
+		return nil, err
 	}
-	return &store{root: root, db: db, dir: dir, state: state, ttl: time.Duration(days) * 24 * time.Hour}, nil
+	return s, nil
+}
+
+func stateDirectory(dir, state string) (string, error) {
+	if state == "" {
+		state = filepath.Join(dir, ".logsql")
+	}
+	state, err := filepath.Abs(state)
+	if err != nil {
+		return "", err
+	}
+	if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
+		return "", err
+	}
+	if err := mkdirPrivate(state); err != nil && !errors.Is(err, os.ErrExist) {
+		return "", err
+	}
+	fi, err := os.Lstat(state)
+	if err != nil || !fi.IsDir() || linkedPath(fi) || fi.Mode().Perm()&0022 != 0 && !windowsACL {
+		return "", errors.New("use a trusted, private state directory without links or shared write access")
+	}
+	return filepath.EvalSymlinks(state)
 }
 
 // SQLite reopens files by name. The directory must stay under the operator's
@@ -118,7 +142,7 @@ func checkStateFile(path string, create bool) error {
 	if !create && errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
-	if err != nil || !before.Mode().IsRegular() {
+	if err != nil || !before.Mode().IsRegular() || linkedPath(before) {
 		return errors.New("invalid state file")
 	}
 	f, err := os.Open(path)
@@ -136,7 +160,7 @@ func checkStateFile(path string, create bool) error {
 	return nil
 }
 
-func (s *store) close() { s.root.Close(); s.db.Close() }
+func (s *store) close() { s.root.Close(); s.db.Close(); clear(s.key) }
 
 func (s *store) prune(ctx context.Context) error {
 	_, err := s.db.ExecContext(ctx, "DELETE FROM cache WHERE seen < ?", time.Now().Add(-s.ttl).Unix())
@@ -152,7 +176,15 @@ func (s *store) get(ctx context.Context, k string, dst any) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(body, dst); err != nil {
+	// Optimistic writes compare the original sealed bytes, not a re-encryption.
+	plain := body
+	if s.key != nil {
+		plain, err = s.unseal(k, body)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err = json.Unmarshal(plain, dst); err != nil {
 		return nil, fmt.Errorf("invalid cached %s: %w", k, err)
 	}
 	return body, nil
@@ -177,6 +209,12 @@ func (s *store) commit(ctx context.Context, updates []change) error {
 		b, e := json.Marshal(u.value)
 		if e != nil {
 			return e
+		}
+		if s.key != nil {
+			b, e = s.seal(u.key, b)
+			if e != nil {
+				return e
+			}
 		}
 		command := "INSERT INTO cache(k,body,seen) VALUES(?,?,?) ON CONFLICT(k) DO UPDATE SET body=excluded.body,seen=excluded.seen"
 		args := []any{u.key, b, time.Now().Unix()}

@@ -36,7 +36,7 @@ func (t *table) watchQuery(in request, out *result) error {
 		if a.skipped {
 			continue
 		}
-		one := table{ctx: t.ctx, strictLevel: true, files: []*source{a}}
+		one := table{ctx: t.ctx, mcpMode: t.mcpMode, strictLevel: true, files: []*source{a}}
 		var part result
 		if err := one.query(in, &part); err != nil {
 			return err

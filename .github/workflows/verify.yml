@@ -36,8 +36,10 @@ jobs:
           go test -count=1 ./...
           go build -mod=readonly -trimpath -o q0.exe .
           if [[ "$RUNNER_OS" == Windows ]]; then
+            python examples/test_host.py
             python bundle/probe.py ./q0.exe
           else
+            python3 examples/test_host.py
             python3 bundle/probe.py ./q0.exe
           fi
       - name: Detect network activity in the offline process tree

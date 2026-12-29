@@ -402,8 +402,15 @@ func (s *store) sourceCode(ctx context.Context, in request) (result, error) {
 		}
 		scope = sourceSelection{Hash: hash}
 	}
+	remaining := int64(16 << 20)
 	for i, path := range paths {
 		a := files[i].a
+		if s.mcpMode {
+			if a.meta.Stamp.Size > remaining {
+				return result{}, errors.New("MCP symbol inputs exceed 16 MiB")
+			}
+			remaining -= a.meta.Stamp.Size
+		}
 		raw, e := io.ReadAll(io.NewSectionReader(a.f, 0, a.meta.Stamp.Size))
 		if e != nil {
 			return result{}, e
@@ -414,6 +421,9 @@ func (s *store) sourceCode(ctx context.Context, in request) (result, error) {
 		}
 		files[i].src = strings.ReplaceAll(src, "\r\n", "\n")
 		files[i].lines = strings.Split(files[i].src, "\n")
+		if err := s.deny.check(files[i].lines...); err != nil {
+			return result{}, err
+		}
 	}
 	chosen, err := pickDefinitions(ctx, files, in.Symbol, ext)
 	if err != nil {

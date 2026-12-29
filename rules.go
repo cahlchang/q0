@@ -60,6 +60,9 @@ func (s *store) choose(ctx context.Context, a *source, infer bool, rules map[str
 		if err != nil {
 			return err
 		}
+		if err := a.deny.check(a.sample...); err != nil {
+			return err
+		}
 	}
 	if len(a.sample) == 0 {
 		if infer {
@@ -73,6 +76,9 @@ func (s *store) choose(ctx context.Context, a *source, infer bool, rules map[str
 	}
 	lines, err := representative(a.f, a.meta.Stamp.Size)
 	if err != nil {
+		return err
+	}
+	if err := a.deny.check(lines...); err != nil {
 		return err
 	}
 	if len(lines) < 3 && infer && candidate == nil {

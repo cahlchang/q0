@@ -18,7 +18,7 @@ function start() {
   // The extension never delegates to a provider. Keep session selection
   // and the environment required by the isolated Python AST parser.
   const env = Object.create(null);
-  for (const name of ["PATH", "SystemRoot", "WINDIR", "LOCALAPPDATA", "LANG",
+  for (const name of ["PATH", "SystemRoot", "WINDIR", "LOCALAPPDATA", "APPDATA", "HOME", "XDG_CONFIG_HOME", "LANG",
                       "TEMP", "TMP", "TMPDIR", "Q0_SESSION", "CODEX_THREAD_ID"]) {
     if (process.env[name] !== undefined) env[name] = process.env[name];
   }

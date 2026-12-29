@@ -14,6 +14,7 @@ import (
 )
 
 type table struct {
+	mcpMode     bool
 	strictLevel bool
 	ctx         context.Context
 	files       []*source
@@ -192,17 +193,58 @@ func allow(op sqlite.AuthorizerActionCode, object, fn, _, _ string) sqlite.Autho
 	return sqlite.AUTH_DENY
 }
 
-func (t *table) query(in request, out *result) error {
-	db, err := sqlite.Open(":memory:")
+const (
+	maxQueryBytes = 128 << 10
+	maxReplyBytes = 4 << 20
+	maxReplyRows  = 10000
+	maxInputLine  = 8 << 20
+)
+
+func (t *table) query(in request, out *result) (err error) {
+	// go-sqlite3 v0.39.1 reports SQLITE_NOMEM as a panic. Scope recovery
+	// to this disposable connection and propagate all unrelated failures.
+	defer func() {
+		if v := recover(); v != nil {
+			if e, ok := v.(error); !ok || e.Error() != "sqlite3: out of memory" {
+				panic(v)
+			}
+			err = errors.New("SQLite memory or statement complexity limit exceeded")
+		}
+	}()
+	ctx := t.ctx
+	if t.mcpMode {
+		if len(in.SQL) > maxQueryBytes {
+			return errors.New("SQL exceeds 128 KiB")
+		}
+		ctx = sqlite.WithMaxMemory(ctx, 128<<20)
+	}
+	db, err := sqlite.OpenContext(ctx, ":memory:")
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	db.SetInterrupt(t.ctx)
+	if _, err = db.Config(sqlite.DBCONFIG_DEFENSIVE, true); err != nil {
+		return err
+	}
 	// Bound individual expressions before allocating a potentially huge
 	// value (for example a generated blob), ahead of reply truncation.
 	db.Limit(sqlite.LIMIT_LENGTH, 64<<20)
 	db.Limit(sqlite.LIMIT_SQL_LENGTH, 1<<20)
+	db.Limit(sqlite.LIMIT_ATTACHED, 0)
+	db.Limit(sqlite.LIMIT_WORKER_THREADS, 0)
+	if t.mcpMode {
+		db.HardHeapLimit(96 << 20)
+		db.Limit(sqlite.LIMIT_LENGTH, maxInputLine)
+		db.Limit(sqlite.LIMIT_SQL_LENGTH, maxQueryBytes)
+		db.Limit(sqlite.LIMIT_COLUMN, 128)
+		db.Limit(sqlite.LIMIT_EXPR_DEPTH, 100)
+		db.Limit(sqlite.LIMIT_PARSER_DEPTH, 200)
+		db.Limit(sqlite.LIMIT_COMPOUND_SELECT, 32)
+		db.Limit(sqlite.LIMIT_VDBE_OP, 100000)
+		db.Limit(sqlite.LIMIT_FUNCTION_ARG, 64)
+		db.Limit(sqlite.LIMIT_LIKE_PATTERN_LENGTH, 4096)
+	}
 	if err = db.Exec("PRAGMA temp_store=MEMORY; PRAGMA query_only=ON"); err != nil {
 		return err
 	}
@@ -244,6 +286,22 @@ func (t *table) query(in request, out *result) error {
 		}
 	}
 	for stmt.Step() {
+		if t.mcpMode {
+			// Repeated references to the same expression can be inexpensive
+			// inside SQLite and large when copied into Go and marshaled.
+			size := 0
+			for i := range out.Columns {
+				switch stmt.ColumnType(i) {
+				case sqlite.TEXT:
+					size += len(stmt.ColumnRawText(i))
+				case sqlite.BLOB:
+					size += len(stmt.ColumnRawBlob(i))
+				}
+				if size > maxReplyBytes {
+					return errors.New("SQL row exceeds 4 MiB; select smaller values with substr()")
+				}
+			}
+		}
 		row := make([]any, len(out.Columns))
 		if err = stmt.Columns(row...); err != nil {
 			return err

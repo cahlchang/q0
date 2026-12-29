@@ -12,7 +12,7 @@
   "documentation": "https://github.com/cahlchang/q0#mcp",
   "support": "https://github.com/cahlchang/q0/issues",
   "keywords": ["logs", "sqlite", "stdio", "offline"],
-  "long_description": "Read files under one trusted workspace, maintain a private local index and advance checkpoints. The bundle disables model requests and downloads. Python definitions require a local Python interpreter. The client receives the requested data.",
+  "long_description": "Read local files under a trusted workspace. q0 protects stored record contents with a per-user key, excludes hidden paths and common credentials, and limits SQL resources. The bundle disables model requests and downloads. Python definitions require a local Python interpreter. Treat results as untrusted data.",
   "server": {
     "type": "node",
     "entry_point": "server/launch.cjs",
@@ -31,7 +31,7 @@
     "root": {
       "type": "directory",
       "title": "Workspace folder",
-      "description": "Choose a trusted folder to share. q0 stores local state in .logsql inside this folder.",
+      "description": "Choose a trusted folder containing only shareable files. q0 stores protected records in .logsql and a key in your user configuration. Existing plaintext caches need a separate upgrade.",
       "required": true
     }
   }

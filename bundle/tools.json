@@ -31,14 +31,17 @@
           "paths": {
             "description": "Relative paths/globs",
             "items": {
+              "maxLength": 4096,
               "minLength": 1,
               "type": "string"
             },
+            "maxItems": 128,
             "minItems": 1,
             "type": "array"
           },
           "pattern": {
             "description": "Go regex with named groups",
+            "maxLength": 8192,
             "type": "string"
           },
           "quick": {
@@ -47,6 +50,7 @@
           },
           "session": {
             "description": "Read scope",
+            "maxLength": 256,
             "type": "string"
           },
           "summary": {
@@ -83,6 +87,7 @@
           },
           "filter": {
             "description": "Exact condition instead of SQL, e.g. level=ERROR",
+            "maxLength": 8192,
             "type": "string"
           },
           "full": {
@@ -96,27 +101,35 @@
           },
           "lines": {
             "description": "Range FIRST:LAST",
+            "maxLength": 64,
             "type": "string"
           },
           "max_bytes": {
             "description": "Default 16384",
+            "maximum": 4194304,
+            "minimum": 1,
             "type": "integer"
           },
           "max_rows": {
             "description": "Default 40",
+            "maximum": 10000,
+            "minimum": 1,
             "type": "integer"
           },
           "paths": {
             "description": "Relative paths/globs",
             "items": {
+              "maxLength": 4096,
               "minLength": 1,
               "type": "string"
             },
+            "maxItems": 128,
             "minItems": 1,
             "type": "array"
           },
           "pattern": {
             "description": "Go regex with named groups",
+            "maxLength": 8192,
             "type": "string"
           },
           "review": {
@@ -125,14 +138,17 @@
           },
           "session": {
             "description": "Read scope",
+            "maxLength": 256,
             "type": "string"
           },
           "sql": {
             "description": "SQLite SELECT",
+            "maxLength": 131072,
             "type": "string"
           },
           "symbol": {
             "description": "Go/Python definition and direct dependencies",
+            "maxLength": 512,
             "type": "string"
           },
           "watch": {
