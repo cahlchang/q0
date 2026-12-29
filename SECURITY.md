@@ -28,6 +28,8 @@ The first new database creates a per-user key in `q0-state-keys/q0-state.key` un
 
 q0 writes and syncs a private temporary file in the key directory before installing the key. Concurrent clients use the first successfully installed key. A process that stops abruptly may leave a `.q0-state-*.key` file. Treat it as sensitive. q0 never loads a temporary file as the active key.
 
+On Linux filesystems without exclusive rename support, q0 uses a hard link and a file lock to install the key. This requires a local filesystem that supports both. If the writer stops between linking and removing its temporary name, a reader can remove that name only when it identifies the same private key with exactly two links. q0 verifies that only the final name remains before reading the key. Other shared keys are rejected.
+
 For sensitive work, use `q0 mcp -root DIR -provider off -memory`. All tracking stays in process memory and resets on exit. This mode opens no state file and creates no key. It is mutually exclusive with `-state`. Host logs, swap, dumps and model downloads remain separate.
 
 ### Upgrade an older cache

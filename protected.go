@@ -25,6 +25,7 @@ const (
 )
 
 var errProtected = errors.New("cannot authenticate protected state; check the account and state key")
+var errSharedKey = errors.New("state key replaced or shared")
 
 // Stage in the private key directory (0600 on Unix). A competing process
 // may win the rename. In either case stateKey validates the published file.
@@ -97,8 +98,17 @@ func stateKey(create bool) ([]byte, error) {
 	}
 	defer f.Close()
 	info, err = f.Stat()
-	if err != nil || !os.SameFile(before, info) || !singleLink(f, info) || !privateOwner(info) {
-		return nil, errors.New("state key replaced or shared")
+	if err != nil || !os.SameFile(before, info) || !privateOwner(info) {
+		return nil, errSharedKey
+	}
+	if !singleLink(f, info) {
+		if err := recoverKeyLink(f); err != nil {
+			return nil, err
+		}
+		info, err = os.Lstat(path)
+		if err != nil || !os.SameFile(before, info) || !singleLink(f, info) || !privateOwner(info) {
+			return nil, errSharedKey
+		}
 	}
 	b, err := io.ReadAll(io.LimitReader(f, 4097))
 	defer clear(b)
