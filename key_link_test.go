@@ -36,6 +36,40 @@ func stagedKey(t *testing.T, dir string) string {
 	return f.Name()
 }
 
+func TestKeyCleanupAfterPublication(t *testing.T) {
+	dir := filepath.Join(setupTestProfile(t), keyFolder)
+	from := stagedKey(t, dir)
+	to := filepath.Join(dir, stateKeyFile)
+	if err := publishKeyLink(from, to, func(string) error { return unix.EIO }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(from); err != nil {
+		t.Fatal("expected the temporary link to remain", err)
+	}
+	key, err := stateKey(false)
+	if err != nil || !bytes.Equal(key, bytes.Repeat([]byte{42}, 32)) {
+		t.Fatal("did not recover the published key", err)
+	}
+	if _, err := os.Lstat(from); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("temporary link survived recovery", err)
+	}
+}
+
+func TestKeyCleanupRejectsReplacement(t *testing.T) {
+	dir := t.TempDir()
+	from, replacement := stagedKey(t, dir), stagedKey(t, dir)
+	to := filepath.Join(dir, stateKeyFile)
+	err := publishKeyLink(from, to, func(string) error {
+		if err := os.Rename(replacement, to); err != nil {
+			t.Fatal(err)
+		}
+		return unix.EIO
+	})
+	if !errors.Is(err, errSharedKey) || !errors.Is(err, unix.EIO) {
+		t.Fatal("expected a replacement error and the cleanup error", err)
+	}
+}
+
 func TestInterruptedKeyPublication(t *testing.T) {
 	dir := filepath.Join(setupTestProfile(t), keyFolder)
 	from := stagedKey(t, dir)
@@ -95,16 +129,34 @@ func TestRejectUnrelatedKeyLinks(t *testing.T) {
 }
 
 func TestKeyReaderWaitsForPublisher(t *testing.T) {
-	// Hold the publisher lock in a separate process, then exit without
-	// unlinking. Use only the descriptor passed by the parent test.
+	// POSIX record locks belong to a process. The publisher and reader
+	// must each see the other process's lock on the same inode.
 	if os.Getenv("Q0_TEST_KEY_WRITER") == "1" {
 		f := os.NewFile(3, "staged key")
 		defer f.Close()
 		if err := lockKeyFile(f, unix.F_WRLCK); err != nil {
 			t.Fatal(err)
 		}
-		os.Stdout.Write([]byte{1})
-		io.Copy(io.Discard, os.Stdin)
+		if _, err := os.Stdout.Write([]byte{1}); err != nil {
+			t.Fatal(err)
+		}
+		var signal [1]byte
+		if _, err := io.ReadFull(os.Stdin, signal[:]); err != nil {
+			t.Fatal(err)
+		}
+		if err := lockKeyFile(f, unix.F_UNLCK); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.ReadFull(os.Stdin, signal[:]); err != nil {
+			t.Fatal(err)
+		}
+		probe := unix.Flock_t{Type: unix.F_WRLCK}
+		if err := unix.FcntlFlock(f.Fd(), unix.F_GETLK, &probe); err != nil {
+			t.Fatal(err)
+		}
+		if probe.Type != unix.F_RDLCK || int(probe.Pid) != os.Getppid() {
+			t.Fatal("recovery did not acquire the reader lock", probe)
+		}
 		return
 	}
 	dir := filepath.Join(setupTestProfile(t), keyFolder)
@@ -132,29 +184,42 @@ func TestKeyReaderWaitsForPublisher(t *testing.T) {
 	}
 	defer func() {
 		input.Close()
+		log, _ := io.ReadAll(output)
 		if err := cmd.Wait(); err != nil {
-			t.Error(err)
+			t.Errorf("publisher: %v\n%s", err, log)
 		}
 	}()
 	var ready [1]byte
 	if _, err := io.ReadFull(output, ready[:]); err != nil || ready[0] != 1 {
 		t.Fatal("publisher did not acquire the lock", err)
 	}
-	if err := os.Link(from, filepath.Join(dir, stateKeyFile)); err != nil {
+	path := filepath.Join(dir, stateKeyFile)
+	if err := os.Link(from, path); err != nil {
 		t.Fatal(err)
 	}
-	done := make(chan error, 1)
-	go func() {
-		_, err := stateKey(false)
-		done <- err
-	}()
-	select {
-	case err := <-done:
-		t.Fatal("reader did not wait for the publisher", err)
-	case <-time.After(100 * time.Millisecond):
-	}
-	input.Close()
-	if err := <-done; err != nil {
+	reader, err := os.Open(path)
+	if err != nil {
 		t.Fatal(err)
+	}
+	// Keep the reader open until the child has checked the acquired lock.
+	t.Cleanup(func() { reader.Close() })
+	probe := unix.Flock_t{Type: unix.F_RDLCK}
+	if err := unix.FcntlFlock(reader.Fd(), unix.F_SETLK, &probe); err != unix.EACCES && err != unix.EAGAIN {
+		t.Fatal("expected contention with the publisher", err)
+	}
+	if _, err := input.Write([]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := recoverKeyLink(reader); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Write([]byte{2}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(from); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("temporary link survived recovery", err)
+	}
+	if info, err := reader.Stat(); err != nil || !singleLink(reader, info) {
+		t.Fatal("recovered key is still shared", err)
 	}
 }

@@ -28,6 +28,10 @@ func lockKeyFile(f *os.File, kind int16) error {
 }
 
 func linkKeyNoReplace(from, to string) error {
+	return publishKeyLink(from, to, os.Remove)
+}
+
+func publishKeyLink(from, to string, removeTemp func(string) error) error {
 	keyLinkMu.Lock()
 	defer keyLinkMu.Unlock()
 	f, err := os.OpenFile(from, os.O_WRONLY|unix.O_NOFOLLOW, 0)
@@ -41,7 +45,17 @@ func linkKeyNoReplace(from, to string) error {
 	if err := os.Link(from, to); err != nil {
 		return err
 	}
-	return os.Remove(from)
+	if err := removeTemp(from); err != nil {
+		// The link was published. Only proceed if the final name still
+		// refers to our file. stateKey reopens it and runs recoverKeyLink
+		// before accepting a key that still has a temporary name.
+		staged, statErr := f.Stat()
+		final, pathErr := os.Lstat(to)
+		if statErr != nil || pathErr != nil || !os.SameFile(staged, final) {
+			return errors.Join(err, statErr, pathErr, errSharedKey)
+		}
+	}
+	return nil
 }
 
 // Match only the numbered temporary names created by installStateKey.
