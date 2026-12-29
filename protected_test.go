@@ -31,17 +31,25 @@ func TestMain(m *testing.M) {
 	m.Run()
 }
 
-func testProfile(t *testing.T) string {
+func setupTestProfile(t *testing.T) string {
 	t.Helper()
 	dir := t.TempDir()
 	for _, name := range []string{"APPDATA", "XDG_CONFIG_HOME", "HOME"} {
 		t.Setenv(name, dir)
 	}
-	return dir
+	// On macOS the configuration directory is under HOME/Library/Application Support.
+	configDir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rel, err := filepath.Rel(dir, configDir); err != nil || !filepath.IsLocal(rel) {
+		t.Fatalf("configuration directory %q is outside test profile %q", configDir, dir)
+	}
+	return configDir
 }
 
 func TestProtectedState(t *testing.T) {
-	profile := testProfile(t)
+	configDir := setupTestProfile(t)
 	dir := t.TempDir()
 	s, err := newStore(dir, "", 30)
 	if err != nil {
@@ -83,7 +91,7 @@ func TestProtectedState(t *testing.T) {
 		t.Fatal("failed reopen", err)
 	}
 	s.close()
-	key := filepath.Join(profile, keyFolder, stateKeyFile)
+	key := filepath.Join(configDir, keyFolder, stateKeyFile)
 	if err := os.Rename(key, key+".test"); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +109,7 @@ func TestProtectedState(t *testing.T) {
 		other.close()
 		t.Fatal("accepted damaged key")
 	}
-	testProfile(t)
+	setupTestProfile(t)
 	other, err := newStore(t.TempDir(), "", 30)
 	if err != nil {
 		t.Fatal(err)
@@ -116,7 +124,7 @@ func TestProtectedState(t *testing.T) {
 }
 
 func TestUpgradeState(t *testing.T) {
-	testProfile(t)
+	setupTestProfile(t)
 	for _, valid := range []bool{true, false} {
 		dir := t.TempDir()
 		state := filepath.Join(dir, ".logsql")
@@ -187,7 +195,7 @@ func TestUpgradeState(t *testing.T) {
 }
 
 func TestInMemoryState(t *testing.T) {
-	profile := testProfile(t)
+	configDir := setupTestProfile(t)
 	dir := t.TempDir()
 	for range 2 {
 		s, err := openStore(dir, "", 30, true, false)
@@ -202,7 +210,7 @@ func TestInMemoryState(t *testing.T) {
 		containsAll(t, render(t, s, q, false), "1:example")
 		s.close()
 	}
-	for _, p := range []string{filepath.Join(dir, ".logsql"), filepath.Join(profile, keyFolder)} {
+	for _, p := range []string{filepath.Join(dir, ".logsql"), filepath.Join(configDir, keyFolder)} {
 		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 			t.Fatalf("created %s", p)
 		}
