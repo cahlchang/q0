@@ -286,6 +286,21 @@ func (t *table) query(in request, out *result) (err error) {
 		}
 	}
 	for stmt.Step() {
+		// Only visible rows count toward the limit. Tracked queries always
+		// begin with file and line, so we can skip seen rows without copying text.
+		var view *readView
+		var line int64
+		if in.tracking() {
+			view = views[stmt.ColumnText(0)]
+			line = stmt.ColumnInt64(1)
+			if view.hide(line, line) {
+				continue
+			}
+		}
+		if len(out.Rows) >= in.MaxRows {
+			out.Truncated = true
+			break
+		}
 		if t.mcpMode {
 			// Repeated references to the same expression can be inexpensive
 			// inside SQLite and large when copied into Go and marshaled.
@@ -306,18 +321,6 @@ func (t *table) query(in request, out *result) (err error) {
 		if err = stmt.Columns(row...); err != nil {
 			return err
 		}
-		if in.tracking() {
-			view := views[row[0].(string)]
-			n := row[1].(int64)
-			if view.hide(n, n) {
-				continue
-			}
-			view.add(n, n)
-		}
-		if len(out.Rows) >= in.MaxRows {
-			out.Truncated = true
-			break
-		}
 		data, e := json.Marshal(row)
 		if e != nil {
 			return fmt.Errorf("SQL output: %w", e)
@@ -328,6 +331,9 @@ func (t *table) query(in request, out *result) (err error) {
 			}
 			out.Truncated = true
 			break
+		}
+		if view != nil {
+			view.add(line, line)
 		}
 		out.Rows = append(out.Rows, row)
 		used += len(data)

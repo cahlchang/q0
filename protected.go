@@ -26,6 +26,31 @@ const (
 
 var errProtected = errors.New("cannot authenticate protected state; check the account and state key")
 
+// Stage in the private key directory (0600 on Unix). A competing process
+// may win the rename. In either case stateKey validates the published file.
+func installStateKey(path string, src io.Reader) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".q0-state-*.key")
+	if err != nil {
+		return err
+	}
+	if _, err = io.Copy(f, src); err == nil {
+		err = f.Sync()
+	}
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = moveKeyNoReplace(f.Name(), path)
+		if err == nil {
+			return nil
+		}
+		if errors.Is(err, os.ErrExist) {
+			err = nil
+		}
+	}
+	return errors.Join(err, os.Remove(f.Name()))
+}
+
 // The key lives outside the workspace in the operator's configuration area.
 // Never replace a missing key for an existing protected database.
 func stateKey(create bool) ([]byte, error) {
@@ -58,18 +83,7 @@ func stateKey(create bool) ([]byte, error) {
 			return nil, err
 		}
 		defer clear(blob)
-		// An incomplete first write is an error, never a reason to regenerate.
-		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err == nil {
-			_, err = f.Write(blob)
-			if err == nil {
-				err = f.Sync()
-			}
-			if e := f.Close(); err == nil {
-				err = e
-			}
-		}
-		if err != nil && !errors.Is(err, os.ErrExist) {
+		if err := installStateKey(path, bytes.NewReader(blob)); err != nil {
 			return nil, err
 		}
 		before, err = os.Lstat(path)

@@ -45,6 +45,9 @@ func (s *store) toolReply(ctx context.Context, in request, inspect, explain bool
 }
 
 func (s *store) reply(ctx context.Context, in request, inspect, explain bool) (*mcp.CallToolResult, any, error) {
+	// SQL expressions and summaries can trigger the output policy even
+	// when every input line was safe. Commit only after checking the reply.
+	in.deferCheckpoint = true
 	r, err := s.run(ctx, in, inspect, explain)
 	if err != nil {
 		var pathErr *os.PathError

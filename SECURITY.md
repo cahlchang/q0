@@ -18,11 +18,15 @@ Run q0 as an unprivileged user on a trusted local filesystem. Give each trust do
 
 Both tools can replace derived records and delete expired records. Delta, watch and query checkpoints can advance. Repeating a call can refresh retention or consume new events. Inputs are opened for reading. The [tool list](bundle/tools.json) records the bundle's annotations.
 
+If the MCP content policy rejects a reply, q0 leaves the delivery checkpoints for that request unchanged. Scan metadata and optional model results may already be cached.
+
 By default the database is `<root>/.logsql/state.sqlite3`. Use `-state` outside the input directory for shared or read-only trees. q0 creates private directories (0700 on Unix, a protected user and SYSTEM DACL on Windows with ACL support) and uses 0600 for Unix database files. Existing Windows directories retain their ACLs. Review them before use. The state path and its ancestors must remain trusted while SQLite opens the database and its journal files by name.
 
 Persistent cache bodies use authenticated AES-256-GCM encryption with a fresh HKDF-SHA256 subkey per write and the record identifier as associated data. Protected contents include fingerprints, formats, field names, masked shapes, counts, offsets, parser templates, delivered ranges and optional model-generated terms and summaries. SQLite metadata, record classes, hashed identifiers, sizes and last-use timestamps remain visible. The database does not store copies of raw rows or SQL result tables. Expiry defaults to 30 days of inactivity and is applied on use.
 
 The first new database creates a per-user key in `q0-state-keys/q0-state.key` under [the OS configuration directory](https://pkg.go.dev/os#UserConfigDir), independent of the model location. Windows uses current-user DPAPI. Unix requires a private owner-only directory and key. Keep the configuration area and its parents trusted and out of shared trees. A process running as that user can still access the data. Loss of the key prevents reopening protected records. Protect backups separately. Authentication does not detect deletion or rollback to an earlier valid record.
+
+q0 writes and syncs a private temporary file in the key directory before installing the key. Concurrent clients use the first successfully installed key. A process that stops abruptly may leave a `.q0-state-*.key` file. Treat it as sensitive. q0 never loads a temporary file as the active key.
 
 For sensitive work, use `q0 mcp -root DIR -provider off -memory`. All tracking stays in process memory and resets on exit. This mode opens no state file and creates no key. It is mutually exclusive with `-state`. Host logs, swap, dumps and model downloads remain separate.
 

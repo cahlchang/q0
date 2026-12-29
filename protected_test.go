@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,6 +47,75 @@ func setupTestProfile(t *testing.T) string {
 		t.Fatalf("configuration directory %q is outside test profile %q", configDir, dir)
 	}
 	return configDir
+}
+
+func TestStateKeyPublication(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, stateKeyFile)
+	// Hold the write open so the visibility check cannot miss a short race.
+	reader, writer := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := installStateKey(path, reader)
+		reader.CloseWithError(err)
+		done <- err
+	}()
+	if _, err := io.WriteString(writer, "partial"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Error("an incomplete key was visible", err)
+	}
+	writer.CloseWithError(io.ErrUnexpectedEOF)
+	if err := <-done; !errors.Is(err, io.ErrUnexpectedEOF) {
+		t.Fatal("expected write interruption", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 0 {
+		t.Fatal("interrupted write left key material", err)
+	}
+	for _, data := range []string{"first", "second"} {
+		if err := installStateKey(path, strings.NewReader(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != "first" {
+		t.Fatal("existing key replaced", err)
+	}
+	if entries, err := os.ReadDir(dir); err != nil || len(entries) != 1 {
+		t.Fatal("unused key left on disk", err)
+	}
+}
+
+func TestConcurrentStateKey(t *testing.T) {
+	configDir := setupTestProfile(t)
+	const clients = 16
+	start := make(chan struct{})
+	keys := make(chan []byte, clients)
+	for range clients {
+		go func() {
+			<-start
+			key, err := stateKey(true)
+			if err != nil {
+				t.Error(err)
+			}
+			keys <- key
+		}()
+	}
+	close(start)
+	first := <-keys
+	for i := 1; i < clients; i++ {
+		if other := <-keys; len(other) != 32 || !bytes.Equal(first, other) {
+			t.Error("concurrent clients did not load the same key")
+		}
+	}
+	key, err := stateKey(false)
+	if err != nil || !bytes.Equal(first, key) {
+		t.Fatal("could not reopen the original key", err)
+	}
+	entries, err := os.ReadDir(filepath.Join(configDir, keyFolder))
+	if err != nil || len(entries) != 1 || entries[0].Name() != stateKeyFile {
+		t.Fatal("unexpected files in key directory", err)
+	}
 }
 
 func TestProtectedState(t *testing.T) {

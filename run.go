@@ -43,6 +43,8 @@ type request struct {
 	Changes  bool     `json:"changes,omitempty" jsonschema:"Only new complete lines for same SQL"`
 	MaxRows  int      `json:"max_rows,omitempty" jsonschema:"Default 40"`
 	MaxBytes int      `json:"max_bytes,omitempty" jsonschema:"Default 16384"`
+
+	deferCheckpoint bool
 }
 
 type counts struct {
@@ -216,7 +218,9 @@ func (s *store) run(ctx context.Context, in request, describe, explain bool) (re
 		}
 	}
 	if in.Delta {
-		if err = s.commit(ctx, out.pending); err != nil {
+		if in.deferCheckpoint {
+			out.deliver = append(out.deliver, out.pending...)
+		} else if err = s.commit(ctx, out.pending); err != nil {
 			return result{}, err
 		}
 		out.pending = nil
@@ -413,7 +417,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 				}
 				r.Held = pos.Offset < r.Size
 				mark := change{a.cursorKey, checkpoint{Stamp: a.meta.Stamp, Next: pos, Parser: a.parserID()}, a.oldCursor, true}
-				if in.Watch {
+				if in.Watch || in.deferCheckpoint {
 					out.deliver = append(out.deliver, mark)
 				} else {
 					updates = append(updates, mark)
