@@ -148,6 +148,14 @@ func (a *source) inspect(ctx context.Context) error {
 }
 
 func (s *store) run(ctx context.Context, in request, describe, explain bool) (result, error) {
+	if s.model.name == "off" {
+		if explain {
+			return result{}, errors.New("model summaries disabled")
+		}
+		if in.Infer {
+			return result{}, errors.New("parser inference needs an enabled provider")
+		}
+	}
 	if in.Session == "" {
 		in.Session = s.session
 	}

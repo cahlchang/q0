@@ -120,7 +120,7 @@ func (s *store) paths(patterns []string) ([]string, error) {
 	var names []string
 	for _, pattern := range patterns {
 		p := filepath.ToSlash(pattern)
-		if !fs.ValidPath(p) || !filepath.IsLocal(pattern) || p == "." {
+		if !fs.ValidPath(p) || !filepath.IsLocal(pattern) || p == "." || strings.ContainsRune(p, 0) {
 			return nil, fmt.Errorf("invalid path %q", pattern)
 		}
 		if strings.ContainsAny(p, "*?[") {
@@ -210,6 +210,11 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 	if err != nil {
 		return nil, err
 	}
+	if rel, e := filepath.Rel(s.dir, resolved); e != nil || !filepath.IsLocal(rel) {
+		return nil, errors.New("file outside configured root")
+	} else if privatePath(rel) || privatePath(name) {
+		return nil, errors.New("management data is private")
+	}
 	if rel, e := filepath.Rel(s.state, resolved); e == nil && filepath.IsLocal(rel) {
 		return nil, errors.New("management data is private")
 	}
@@ -224,6 +229,9 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 	}
 	if !os.SameFile(fi, info) {
 		return fail(errors.New("file replaced while opening"))
+	}
+	if !singleLink(f, info) {
+		return fail(errors.New("cannot verify a single link to the file"))
 	}
 	id, err := identity(f, info)
 	if err != nil {
@@ -316,6 +324,15 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 		hints[a.extKey] = a.parse.name
 	}
 	return a, nil
+}
+
+func privatePath(name string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(name), "/") {
+		if strings.EqualFold(part, ".logsql") {
+			return true
+		}
+	}
+	return false
 }
 
 func sampleLines(f *os.File, size int64) ([]string, error) {

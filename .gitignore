@@ -14,3 +14,6 @@
 *.test.exe
 /coverage.out
 .DS_Store
+__pycache__/
+/.q0-agent-*/
+/.q0-check-*/

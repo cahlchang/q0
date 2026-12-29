@@ -1,0 +1,57 @@
+name: Test local MCP and Go dependencies
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.12'
+          cache: false
+      - name: Verify dependencies, test and exercise stdio
+        shell: bash
+        run: |
+          set -euo pipefail
+          go mod download
+          go mod verify
+          go mod tidy -diff
+          go vet ./...
+          go test -count=1 ./...
+          go build -mod=readonly -trimpath -o q0.exe .
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            python bundle/probe.py ./q0.exe
+          else
+            python3 bundle/probe.py ./q0.exe
+          fi
+      - name: Detect network activity in the offline process tree
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y strace
+          strace -f -e trace=network -o sockets.log python3 bundle/probe.py ./q0.exe
+          test -s sockets.log
+          if grep -E 'AF_INET6?|sockaddr_in' sockets.log; then exit 1; else test "$?" -eq 1; fi
+      - name: Check concurrent access and known vulnerabilities
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          go test -race ./...
+          go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...

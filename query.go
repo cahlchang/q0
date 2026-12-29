@@ -199,6 +199,10 @@ func (t *table) query(in request, out *result) error {
 	}
 	defer db.Close()
 	db.SetInterrupt(t.ctx)
+	// Bound individual expressions before allocating a potentially huge
+	// value (for example a generated blob), ahead of reply truncation.
+	db.Limit(sqlite.LIMIT_LENGTH, 64<<20)
+	db.Limit(sqlite.LIMIT_SQL_LENGTH, 1<<20)
 	if err = db.Exec("PRAGMA temp_store=MEMORY; PRAGMA query_only=ON"); err != nil {
 		return err
 	}

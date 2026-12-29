@@ -1,11 +1,13 @@
 """Build q0 archives and both package-manager definitions from the same files."""
 from pathlib import Path
+import argparse
 import gzip
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import subprocess
 import tarfile
 import urllib.request
@@ -43,10 +45,11 @@ def runtime(target):
         if digest(data) != SHA[target]:
             raise ValueError(f"bad download for {name}")
         path.write_bytes(data)
-    if digest(path.read_bytes()) != SHA[target]:
+    data = path.read_bytes()
+    if digest(data) != SHA[target]:
         raise ValueError(f"invalid cached runtime {path}")
     if suffix == ".zip":
-        with zipfile.ZipFile(path) as archive:
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
             for n in archive.namelist():
                 if "/" in n or "\\" in n:
                     continue
@@ -55,7 +58,7 @@ def runtime(target):
                          "ggml.dll", "ggml-base.dll"} or re.fullmatch("ggml-cpu[-.a-z0-9]*[.]dll", n):
                     yield n, archive.read(n), ""
     else:
-        with tarfile.open(path) as archive:
+        with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as archive:
             for member in archive:
                 n = Path(member.name).name
                 if not (n in {"llama-completion", "LICENSE"} or re.match(
@@ -88,10 +91,13 @@ def package(target):
     subprocess.run(["go", "build", "-p", "6", "-mod=readonly", "-trimpath", "-buildvcs=false",
                     "-ldflags=-s -w", "-o", str(binary), "."], cwd=ROOT, env=env, check=True)
     files = {exe: (binary.read_bytes(), "")}
-    for n in ["LICENSE", "THIRD_PARTY.txt", "README.md", "CONTRIBUTING.md",
-              "examples/checkout.logfmt", "examples/retry.py", "examples/measure.py"]:
+    for n in ["LICENSE", "THIRD_PARTY.txt", "README.md", "CONTRIBUTING.md", "SECURITY.md",
+              "examples/checkout.logfmt", "examples/retry.py", "examples/measure.py",
+              "examples/agent.py", "bundle/tools.json", "bundle/probe.py", "bundle/manifest.json"]:
         files[n] = ((ROOT / n).read_bytes().replace(b"\r\n", b"\n"), "")
     for n, data, link in runtime(engine):
+        if f"q0-runtime/{n}" in files:
+            raise ValueError(f"duplicate runtime member {n}")
         files[f"q0-runtime/{n}"] = data, link
     if "q0-runtime/llama-completion" + (".exe" if win else "") not in files:
         raise ValueError("engine missing")
@@ -105,7 +111,9 @@ def package(target):
     if win:
         with zipfile.ZipFile(path, "w") as z:
             for n, (data, _) in sorted(files.items()):
-                z.writestr(zipfile.ZipInfo(n), data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
+                info = zipfile.ZipInfo(n)
+                info.create_system = 3
+                z.writestr(info, data, compress_type=zipfile.ZIP_DEFLATED, compresslevel=6)
     else:
         with path.open("wb") as raw, gzip.GzipFile(fileobj=raw, mode="wb", filename="",
                                                     mtime=0, compresslevel=6) as gz, tarfile.open(
@@ -122,16 +130,56 @@ def package(target):
     return name, digest(path.read_bytes())
 
 
+def inventory(files):
+    """CycloneDX inventory of the actual MCPB executables and linked Go modules."""
+    modules = {}
+    components = []
+    notices = (ROOT / "THIRD_PARTY.txt").read_text(encoding="utf-8")
+    for member, path in sorted(files.items()):
+        if not member.startswith("server/"):
+            continue
+        components.append({"type": "file", "name": member,
+                           "hashes": [{"alg": "SHA-256", "content": digest(path.read_bytes())}]})
+        if member == "server/launch.cjs":
+            continue
+        info = json.loads(subprocess.check_output(["go", "version", "-m", "-json", str(path)]))
+        settings = {s["Key"]: s["Value"] for s in info["Settings"]}
+        target = settings["GOOS"] + "-" + settings["GOARCH"]
+        if (info["Path"] != "github.com/cahlchang/q0" or target != member.split("/")[1]
+                or settings["CGO_ENABLED"] != "0" or settings["-trimpath"] != "true"):
+            raise ValueError(f"unexpected Go build for {member}")
+        modules["stdlib"] = {"type": "library", "name": "stdlib", "version": info["GoVersion"]}
+        for dep in info["Deps"]:
+            module, version = dep["Path"], dep["Version"]
+            if ("Replace" in dep or f"---- {module}@{version} ----" not in notices
+                    or not dep["Sum"].startswith("h1:")):
+                raise ValueError(f"verify dependency and notice: {module}@{version}")
+            component = {"type": "library", "name": module, "version": version,
+                         "purl": f"pkg:golang/{module}@{version}",
+                         "properties": [{"name": "go:sum", "value": dep["Sum"]}]}
+            if modules.setdefault(module, component) != component:
+                raise ValueError(f"inconsistent module {module}")
+    return {"$schema": "http://cyclonedx.org/schema/bom-1.6.schema.json",
+            "bomFormat": "CycloneDX", "specVersion": "1.6", "version": 1,
+            "metadata": {"component": {"type": "application", "name": "q0.mcpb",
+                                       "version": VERSION, "licenses": [{"license": {"id": "MIT"}}]}},
+            "components": components + [modules[k] for k in sorted(modules)]}
+
+
 def bundle(targets):
     name = "q0.mcpb"
     manifest = json.loads((ROOT / "bundle/manifest.json").read_text(encoding="utf-8"))
     if manifest["version"] != VERSION:
         raise ValueError("bundle version differs from release")
     files = {"manifest.json": ROOT / "bundle/manifest.json", "server/launch.cjs": ROOT / "bundle/launch.cjs",
+             "tools.json": ROOT / "bundle/tools.json", "SECURITY.md": ROOT / "SECURITY.md",
              "LICENSE": ROOT / "LICENSE", "THIRD_PARTY.txt": ROOT / "THIRD_PARTY.txt"}
     for target in targets:
         exe = "q0.exe" if target.startswith("windows-") else "q0"
         files[f"server/{target}/{exe}"] = CACHE / f"{target}-{exe}"
+    bom = inventory(files)
+    files["q0.cdx.json"] = OUT / "q0.cdx.json"
+    files["q0.cdx.json"].write_bytes((json.dumps(bom, indent=2) + "\n").encode())
     with zipfile.ZipFile(OUT / name, "w") as z:
         for member, path in sorted(files.items()):
             info = zipfile.ZipInfo(member)
@@ -154,7 +202,7 @@ def bundle(targets):
             "transport": {"type": "stdio"},
         }],
     }
-    (ROOT / "server.json").write_bytes((json.dumps(server, indent=2) + "\n").encode())
+    (OUT / "server.json").write_bytes((json.dumps(server, indent=2) + "\n").encode())
     return name, sha
 
 
@@ -180,8 +228,8 @@ def definitions(assets):
                     '    assert_equal "1", shell_output("#{bin}/q0 -c ERROR events.log").strip',
                     '    assert_predicate libexec/"q0-runtime/llama-completion", :executable?',
                     "  end", "end", ""])
-    (ROOT / "Formula").mkdir(exist_ok=True)
-    (ROOT / "Formula/q0.rb").write_bytes("\n".join(formula).encode())
+    (OUT / "Formula").mkdir(exist_ok=True)
+    (OUT / "Formula/q0.rb").write_bytes("\n".join(formula).encode())
     common = f"PackageIdentifier: cahlchang.q0\nPackageVersion: {VERSION}\n"
     metadata = f"""PackageLocale: en-US
 Publisher: cahlchang
@@ -217,21 +265,36 @@ Installers:
         ("cahlchang.q0.installer.yaml", "installer", manifest),
         ("cahlchang.q0.locale.en-US.yaml", "defaultLocale", metadata),
     ]
-    (ROOT / "winget").mkdir(exist_ok=True)
+    (OUT / "winget").mkdir(exist_ok=True)
     with zipfile.ZipFile(OUT / "q0-winget.zip", "w") as z:
         for filename, kind, fields in documents:
             schema = f"https://aka.ms/winget-manifest.{kind}.1.28.0.schema.json"
             header = f"# yaml-language-server: $schema={schema}\n"
             data = (header + common + fields + f"ManifestType: {kind}\nManifestVersion: 1.28.0\n").encode()
-            (ROOT / "winget" / filename).write_bytes(data)
-            z.writestr(zipfile.ZipInfo(filename), data)
+            (OUT / "winget" / filename).write_bytes(data)
+            info = zipfile.ZipInfo(filename)
+            info.create_system = 3
+            z.writestr(info, data)
     entries = list(assets.values()) + [("q0-winget.zip", digest((OUT / "q0-winget.zip").read_bytes())),
-                                      bundle(assets)]
+                                      bundle(assets), ("q0.cdx.json", digest((OUT / "q0.cdx.json").read_bytes()))]
     (OUT / "SHA256SUMS").write_bytes("".join(f"{v}  {k}\n" for k, v in entries).encode())
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--update-metadata", action="store_true",
+                        help="copy staged manifests into the source tree for a new release")
+    options = parser.parse_args()
+    if options.update_metadata and json.loads((ROOT / "server.json").read_bytes())["version"] == VERSION:
+        parser.error("select a new version before replacing published metadata")
+    if f'const version = "{VERSION}"' not in (ROOT / "main.go").read_text(encoding="utf-8").splitlines():
+        parser.error("binary version differs from release")
+    subprocess.run(["go", "mod", "verify"], cwd=ROOT, check=True, env=dict(os.environ, GOWORK="off"))
     OUT.mkdir(exist_ok=True)
     CACHE.mkdir(parents=True, exist_ok=True)
     targets = [p + "-" + a for p in ["windows", "darwin", "linux"] for a in ["amd64", "arm64"]]
     definitions({target: package(target) for target in targets})
+    if options.update_metadata:
+        for path in ["server.json", "Formula/q0.rb", "winget/cahlchang.q0.yaml",
+                     "winget/cahlchang.q0.installer.yaml", "winget/cahlchang.q0.locale.en-US.yaml"]:
+            shutil.copyfile(OUT / path, ROOT / path)

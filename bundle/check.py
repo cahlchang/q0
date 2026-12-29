@@ -8,62 +8,54 @@ import sys
 import tempfile
 import zipfile
 
-
-def request(i, method, params):
-    msg = {"jsonrpc": "2.0", "method": method, "params": params}
-    if i:
-        msg["id"] = i
-    return json.dumps(msg) + "\n"
+from probe import exercise, HERE, TOOLS
 
 
 def check(folder, archive, metadata):
     with zipfile.ZipFile(archive) as bundle:
         manifest = json.loads(bundle.read("manifest.json"))
+        assert manifest == json.loads((HERE / "manifest.json").read_bytes())
         assert manifest["version"] == metadata["version"]
+        assert manifest["description"] == metadata["description"]
+        assert metadata["name"] == "io.github.cahlchang/q0"
+        package, = metadata["packages"]
+        assert package["transport"] == {"type": "stdio"} and package["registryType"] == "mcpb"
+        assert package["identifier"] == (
+            f"https://github.com/cahlchang/q0/releases/download/v{manifest['version']}/q0.mcpb")
+        expected = {"manifest.json", "server/launch.cjs", "tools.json", "LICENSE",
+                    "THIRD_PARTY.txt", "SECURITY.md", "q0.cdx.json"}
+        for osname in ("darwin", "linux", "windows"):
+            for arch in ("amd64", "arm64"):
+                exe = "q0.exe" if osname == "windows" else "q0"
+                expected.add(f"server/{osname}-{arch}/{exe}")
+        assert sorted(bundle.namelist()) == sorted(expected)
+        assert bundle.read("server/launch.cjs") == (HERE / "launch.cjs").read_bytes()
+        assert bundle.read("tools.json") == TOOLS.read_bytes()
+        for doc in ("LICENSE", "SECURITY.md", "THIRD_PARTY.txt"):
+            assert bundle.read(doc) == (HERE.parent / doc).read_bytes()
+        bom = json.loads(bundle.read("q0.cdx.json"))
+        binaries = {c["name"]: c["hashes"][0]["content"] for c in bom["components"]
+                    if c["type"] == "file"}
+        assert binaries == {n: hashlib.sha256(bundle.read(n)).hexdigest() for n in expected
+                            if n.startswith("server/")}
+
         for item in bundle.infolist():
+            assert stat.S_ISREG(item.external_attr >> 16)
+            assert stat.S_IMODE(item.external_attr >> 16) == (0o755 if item.filename.endswith("/q0") else 0o644)
             dest = Path(bundle.extract(item, folder))
             dest.chmod(stat.S_IMODE(item.external_attr >> 16))
-    workspace = folder / "sample & user's café"
-    workspace.mkdir()
-    (workspace / "test.log").write_text("INFO start\nERROR timeout\nINFO done\n")
-    (folder / "outside.txt").write_text("outside workspace\n")
     config = manifest["server"]["mcp_config"]
-    command = [config["command"]] + [
-        arg.replace("${__dirname}", str(folder)).replace("${user_config.root}", str(workspace))
-        for arg in config["args"]
-    ]
-    for root in ([], ["."], [str(folder / "missing")], [str(folder / "outside.txt")]):
-        failed = subprocess.run(command[:-1] + root, timeout=10, capture_output=True)
+
+    def command(root):
+        return [config["command"]] + [
+            arg.replace("${__dirname}", str(folder)).replace("${user_config.root}", str(root))
+            for arg in config["args"]
+        ]
+
+    for root in ([], ["."], [str(folder / "missing")], [str(folder / "LICENSE")]):
+        failed = subprocess.run(command("")[:-1] + root, timeout=10, capture_output=True)
         assert failed.returncode and failed.stderr and not failed.stdout
-    with subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          text=True, encoding="utf-8") as process:
-        def send(msg, i):
-            process.stdin.write(msg)
-            process.stdin.flush()
-            result = json.loads(process.stdout.readline())
-            assert result.get("id") == i and "result" in result, result
-            return result["result"]
-
-        hello = {"protocolVersion": "2025-06-18", "capabilities": {},
-                 "clientInfo": {"name": "test", "version": "1"}}
-        info = send(request(1, "initialize", hello), 1)
-        assert info["serverInfo"]["version"] == metadata["version"]
-        ready = request(None, "notifications/initialized", {})
-        tools = send(ready + request(2, "tools/list", {}), 2)["tools"]
-        assert {t["name"] for t in tools} == {"log_query", "log_inspect"}
-
-        def query(i, **args):
-            data = {"name": "log_query", "arguments": {"paths": ["test.log"], **args}}
-            return send(request(i, "tools/call", data), i)
-
-        assert "ERROR timeout" in query(3, lines="1:2")["content"][0]["text"]
-        assert query(4, lines="2:3")["content"][0]["text"].strip() == "seen 2\n3:INFO done"
-        assert "ERROR timeout" in query(5, lines="2:3", again=True)["content"][0]["text"]
-        assert query(6, paths=["../outside.txt"], lines="1:1").get("isError")
-        process.stdin.close()
-        assert process.wait(timeout=10) == 0
-    assert (workspace / ".logsql/state.sqlite3").is_file()
-    assert not (folder / ".logsql").exists()
+    exercise(folder, command, manifest)
 
 
 if __name__ == "__main__":

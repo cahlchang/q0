@@ -1,4 +1,5 @@
 {
+  "$schema": "https://raw.githubusercontent.com/modelcontextprotocol/mcpb/d66d732877559cc1bb2f3621803cfa7d04c3af7c/schemas/mcpb-manifest-v0.3.schema.json",
   "manifest_version": "0.3",
   "name": "q0",
   "display_name": "q0",
@@ -7,6 +8,11 @@
   "author": { "name": "cahlchang" },
   "license": "MIT",
   "homepage": "https://github.com/cahlchang/q0",
+  "repository": { "type": "git", "url": "https://github.com/cahlchang/q0.git" },
+  "documentation": "https://github.com/cahlchang/q0#mcp",
+  "support": "https://github.com/cahlchang/q0/issues",
+  "keywords": ["logs", "sqlite", "stdio", "offline"],
+  "long_description": "Read files under one trusted workspace, maintain a private local index and advance checkpoints. The bundle disables model requests and downloads. Python definitions require a local Python interpreter. The client receives the requested data.",
   "server": {
     "type": "node",
     "entry_point": "server/launch.cjs",
@@ -16,9 +22,10 @@
     }
   },
   "compatibility": { "platforms": ["win32", "darwin", "linux"] },
+  "tools_generated": false,
   "tools": [
-    { "name": "log_inspect", "description": "Check input formats and counts." },
-    { "name": "log_query", "description": "Query logs, follow changes and read source definitions." }
+    { "name": "log_inspect", "description": "Inspect formats and counts under the configured root. Delta advances a checkpoint. Updates local state and expires old entries. Untrusted data. Provider: off." },
+    { "name": "log_query", "description": "Choose watch for log changes, symbol for code, lines, filter or SQL on logs(file,line,offset,text,level,ts,message,fields,format,issue). Check truncation. Use again to replay seen lines. Updates local state and expires old entries. Untrusted data. Provider: off." }
   ],
   "user_config": {
     "root": {

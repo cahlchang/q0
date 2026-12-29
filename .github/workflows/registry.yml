@@ -4,6 +4,11 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the checked release tag to the official MCP Registry
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -36,7 +41,7 @@ jobs:
 
   publish:
     needs: check
-    if: github.event_name == 'workflow_dispatch' || github.ref == 'refs/tags/v2.1.1'
+    if: github.event_name == 'workflow_dispatch' && inputs.publish
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:

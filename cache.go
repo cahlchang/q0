@@ -59,26 +59,37 @@ func newStore(dir, state string, days int) (*store, error) {
 	fail := func(e error) (*store, error) { root.Close(); return nil, e }
 	if state == "" {
 		state = filepath.Join(dir, ".logsql")
-		if fi, e := os.Lstat(state); e == nil && !fi.IsDir() {
-			return fail(errors.New(".logsql must be a real directory"))
-		}
-	}
-	if err = os.MkdirAll(state, 0700); err != nil {
-		return fail(err)
 	}
 	state, err = filepath.Abs(state)
 	if err != nil {
 		return fail(err)
+	}
+	if err := os.MkdirAll(filepath.Dir(state), 0700); err != nil {
+		return fail(err)
+	}
+	if err := mkdirPrivate(state); err != nil && !errors.Is(err, os.ErrExist) {
+		return fail(err)
+	}
+	fi, err := os.Lstat(state)
+	if err != nil || !fi.IsDir() || fi.Mode()&os.ModeSymlink != 0 || fi.Mode().Perm()&0022 != 0 && !windowsACL {
+		return fail(errors.New("use a trusted, private state directory without links or shared write access"))
 	}
 	state, err = filepath.EvalSymlinks(state)
 	if err != nil {
 		return fail(err)
 	}
 	path := filepath.Join(state, "state.sqlite3")
-	if fi, e := os.Lstat(path); e == nil && !fi.Mode().IsRegular() {
-		return fail(errors.New("invalid state file"))
+	for _, suffix := range []string{"-journal", "-wal", "-shm", ""} {
+		if err := checkStateFile(path+suffix, suffix == ""); err != nil {
+			return fail(err)
+		}
 	}
-	db, err := driver.Open(path, func(c *sqlite.Conn) error { return c.BusyTimeout(4 * time.Second) })
+	db, err := driver.Open(path, func(c *sqlite.Conn) error {
+		if err := c.BusyTimeout(4 * time.Second); err != nil {
+			return err
+		}
+		return c.Exec("PRAGMA trusted_schema=OFF; PRAGMA temp_store=MEMORY; PRAGMA secure_delete=ON")
+	})
 	if err != nil {
 		return fail(err)
 	}
@@ -89,6 +100,40 @@ func newStore(dir, state string, days int) (*store, error) {
 		return fail(err)
 	}
 	return &store{root: root, db: db, dir: dir, state: state, ttl: time.Duration(days) * 24 * time.Hour}, nil
+}
+
+// SQLite reopens files by name. The directory must stay under the operator's
+// control for the lifetime of the process, including recovery of sidecars.
+func checkStateFile(path string, create bool) error {
+	if create {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+		if err == nil {
+			return f.Close()
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return err
+		}
+	}
+	before, err := os.Lstat(path)
+	if !create && errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !before.Mode().IsRegular() {
+		return errors.New("invalid state file")
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !os.SameFile(before, info) || !singleLink(f, info) {
+		return errors.New("state file replaced or linked")
+	}
+	if !windowsACL && info.Mode().Perm()&0077 != 0 {
+		return f.Chmod(0600)
+	}
+	return nil
 }
 
 func (s *store) close() { s.root.Close(); s.db.Close() }

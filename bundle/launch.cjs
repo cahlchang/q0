@@ -15,8 +15,15 @@ function start() {
   if (!system || !arch) throw new Error("Unsupported system or CPU.");
   const exe = system === "windows" ? "q0.exe" : "q0";
   const binary = path.join(__dirname, system + "-" + arch, exe);
+  // The extension never delegates to a provider. Keep session selection
+  // and the environment required by the isolated Python AST parser.
+  const env = Object.create(null);
+  for (const name of ["PATH", "SystemRoot", "WINDIR", "LOCALAPPDATA", "LANG",
+                      "TEMP", "TMP", "TMPDIR", "Q0_SESSION", "CODEX_THREAD_ID"]) {
+    if (process.env[name] !== undefined) env[name] = process.env[name];
+  }
   const proc = spawn(binary, ["mcp", "-root", root, "-provider", "off"],
-    { stdio: "inherit", windowsHide: true });
+    { env, cwd: path.dirname(binary), stdio: "inherit", windowsHide: true });
   for (const signal of ["SIGTERM", "SIGINT"]) {
     process.once(signal, () => proc.kill(signal));
   }
