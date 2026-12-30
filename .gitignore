@@ -1,5 +1,7 @@
 # Local state, input files and credentials
 .logsql/
+q0-state-keys/
+q0-state.key
 *.sqlite3
 *.sqlite3-*
 *.log
@@ -14,3 +16,6 @@
 *.test.exe
 /coverage.out
 .DS_Store
+__pycache__/
+/.q0-agent-*/
+/.q0-check-*/

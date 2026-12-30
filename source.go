@@ -93,6 +93,8 @@ type checkpoint struct {
 }
 
 type source struct {
+	bounded                    bool
+	deny                       contentPolicy
 	same                       bool
 	sample                     []string
 	rule                       *ruleReport
@@ -117,10 +119,13 @@ func (s *store) paths(patterns []string) ([]string, error) {
 	if len(patterns) == 0 {
 		return nil, errors.New("specify relative paths or globs")
 	}
+	if s.mcpMode {
+		return s.scopedPaths(patterns)
+	}
 	var names []string
 	for _, pattern := range patterns {
 		p := filepath.ToSlash(pattern)
-		if !fs.ValidPath(p) || !filepath.IsLocal(pattern) || p == "." {
+		if !fs.ValidPath(p) || !filepath.IsLocal(pattern) || p == "." || strings.ContainsRune(p, 0) {
 			return nil, fmt.Errorf("invalid path %q", pattern)
 		}
 		if strings.ContainsAny(p, "*?[") {
@@ -210,7 +215,14 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 	if err != nil {
 		return nil, err
 	}
-	if rel, e := filepath.Rel(s.state, resolved); e == nil && filepath.IsLocal(rel) {
+	if rel, e := filepath.Rel(s.dir, resolved); e != nil || !filepath.IsLocal(rel) {
+		return nil, errors.New("file outside configured root")
+	} else if privatePath(rel) || privatePath(name) {
+		return nil, errors.New("management data is private")
+	} else if s.mcpMode && (!s.policy.permits(rel) || !s.policy.permits(name)) {
+		return nil, errScope
+	}
+	if rel, e := filepath.Rel(s.state, resolved); s.state != "" && e == nil && filepath.IsLocal(rel) {
 		return nil, errors.New("management data is private")
 	}
 	f, err := s.root.Open(name)
@@ -225,11 +237,15 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 	if !os.SameFile(fi, info) {
 		return fail(errors.New("file replaced while opening"))
 	}
+	if !singleLink(f, info) {
+		return fail(errors.New("cannot verify a single link to the file"))
+	}
 	id, err := identity(f, info)
 	if err != nil {
 		return fail(err)
 	}
-	a := &source{path: path, f: f, key: "file:" + digest(s.dir, path, expr), from: point{1, 0}}
+	a := &source{path: path, f: f, key: "file:" + digest(s.dir, path, expr), from: point{1, 0}, bounded: s.mcpMode}
+	a.deny = s.deny
 	ext := strings.ToLower(filepath.Ext(path))
 	if ext != "" && re == nil {
 		a.extKey = "ext:" + digest(s.dir, ext)
@@ -303,6 +319,9 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 		if e != nil {
 			return fail(e)
 		}
+		if e := a.deny.check(sample...); e != nil {
+			return fail(e)
+		}
 		a.sample = sample
 		a.parse, a.reused = detect(sample, hint, re)
 		a.meta.Names = a.parse.names(sample)
@@ -316,6 +335,15 @@ func (s *store) openVerified(ctx context.Context, path, expr, delta string, re *
 		hints[a.extKey] = a.parse.name
 	}
 	return a, nil
+}
+
+func privatePath(name string) bool {
+	for part := range strings.SplitSeq(filepath.ToSlash(name), "/") {
+		if strings.EqualFold(part, ".logsql") || strings.EqualFold(part, keyFolder) || strings.EqualFold(part, stateKeyFile) {
+			return true
+		}
+	}
+	return false
 }
 
 func sampleLines(f *os.File, size int64) ([]string, error) {
@@ -406,7 +434,26 @@ func (r *reader) next(ctx context.Context) (point, string, error) {
 		return point{}, "", err
 	}
 	p, a := r.p, r.a
-	b, err := r.br.ReadBytes('\n')
+	var b []byte
+	var err error
+	if !a.bounded {
+		b, err = r.br.ReadBytes('\n')
+	} else {
+		for {
+			var part []byte
+			part, err = r.br.ReadSlice('\n')
+			if len(part) > maxInputLine-len(b) {
+				return p, "", errors.New("MCP input line exceeds 8 MiB")
+			}
+			b = append(b, part...)
+			if err != bufio.ErrBufferFull {
+				break
+			}
+			if e := ctx.Err(); e != nil {
+				return p, "", e
+			}
+		}
+	}
 	a.read += int64(len(b))
 	if errors.Is(err, io.EOF) {
 		if len(b) == 0 || a.cursorKey != "" {
@@ -425,6 +472,9 @@ func (r *reader) next(ctx context.Context) (point, string, error) {
 	}
 	if !utf8.Valid(b) || bytes.IndexByte(b, 0) >= 0 {
 		return p, "", fmt.Errorf("%s:%d is not UTF-8 text", a.path, p.Line)
+	}
+	if a.deny.blocked(b) {
+		return p, "", errCredential
 	}
 	return p, string(b), nil
 }

@@ -116,7 +116,9 @@ func (p provider) validate() error {
 			return errors.New("use q0 model use FILE.gguf for embedded models")
 		}
 	case "off":
-		return nil
+		if p.endpoint != "" || p.model != "" {
+			return errors.New("provider off does not accept an endpoint or model")
+		}
 	case "haiku":
 		if p.endpoint != "" || !strings.HasPrefix(p.model, "claude-haiku-") {
 			return errors.New("haiku requires a Claude Haiku model and the standard endpoint")
@@ -136,6 +138,12 @@ func (p provider) validate() error {
 }
 
 func (p provider) chat(ctx context.Context, msg string) (summary, error) {
+	if p.name != "haiku" && p.name != "local" {
+		return summary{}, errors.New("chat provider disabled")
+	}
+	if err := p.validate(); err != nil {
+		return summary{}, err
+	}
 	endpoint := p.endpoint + "/chat/completions"
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	if p.name == "haiku" {

@@ -10,8 +10,8 @@ import (
 	"unicode"
 )
 
-// Render only after the scan, verification and checkpoint commit. No output
-// preference is part of a query checkpoint or the model's cache key.
+// Render after scan verification. MCP checks this text before committing
+// checkpoints. Output preferences do not affect checkpoint or model cache keys.
 func compact(r result, in request, inspect, search bool, providerName string) string {
 	if len(r.Code) > 0 {
 		return renderCode(r)

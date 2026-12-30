@@ -43,6 +43,8 @@ type request struct {
 	Changes  bool     `json:"changes,omitempty" jsonschema:"Only new complete lines for same SQL"`
 	MaxRows  int      `json:"max_rows,omitempty" jsonschema:"Default 40"`
 	MaxBytes int      `json:"max_bytes,omitempty" jsonschema:"Default 16384"`
+
+	deferCheckpoint bool
 }
 
 type counts struct {
@@ -148,6 +150,17 @@ func (a *source) inspect(ctx context.Context) error {
 }
 
 func (s *store) run(ctx context.Context, in request, describe, explain bool) (result, error) {
+	if s.mcpMode && (in.MaxRows > maxReplyRows || in.MaxBytes > maxReplyBytes || len(in.SQL) > maxQueryBytes) {
+		return result{}, errors.New("MCP request exceeds query or response limits")
+	}
+	if s.model.name == "off" {
+		if explain {
+			return result{}, errors.New("model summaries disabled")
+		}
+		if in.Infer {
+			return result{}, errors.New("parser inference needs an enabled provider")
+		}
+	}
 	if in.Session == "" {
 		in.Session = s.session
 	}
@@ -205,7 +218,9 @@ func (s *store) run(ctx context.Context, in request, describe, explain bool) (re
 		}
 	}
 	if in.Delta {
-		if err = s.commit(ctx, out.pending); err != nil {
+		if in.deferCheckpoint {
+			out.deliver = append(out.deliver, out.pending...)
+		} else if err = s.commit(ctx, out.pending); err != nil {
 			return result{}, err
 		}
 		out.pending = nil
@@ -281,7 +296,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 	if err = s.prune(ctx); err != nil {
 		return out, err
 	}
-	t := &table{ctx: ctx, strictLevel: in.Filter != "" || in.Watch}
+	t := &table{ctx: ctx, strictLevel: in.Filter != "" || in.Watch, mcpMode: s.mcpMode}
 	defer func() {
 		for _, a := range t.files {
 			a.f.Close()
@@ -341,6 +356,11 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 			}
 		}
 	}
+	if s.mcpMode && !describe {
+		var cancel context.CancelFunc
+		t.ctx, cancel = context.WithTimeout(ctx, s.sqlTimeout)
+		defer cancel()
+	}
 	if in.Watch {
 		if err = t.watchQuery(in, &out); err != nil {
 			return result{}, err
@@ -397,7 +417,7 @@ func (s *store) scan(ctx context.Context, in request, describe, explain bool) (r
 				}
 				r.Held = pos.Offset < r.Size
 				mark := change{a.cursorKey, checkpoint{Stamp: a.meta.Stamp, Next: pos, Parser: a.parserID()}, a.oldCursor, true}
-				if in.Watch {
+				if in.Watch || in.deferCheckpoint {
 					out.deliver = append(out.deliver, mark)
 				} else {
 					updates = append(updates, mark)

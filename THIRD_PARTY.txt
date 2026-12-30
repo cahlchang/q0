@@ -268,7 +268,7 @@ Documentation in this project (excluding specifications) is licensed under
 CC-BY-4.0. See https://creativecommons.org/licenses/by/4.0/legalcode for
 the full license text.
 
----- github.com/ncruces/go-sqlite3-wasm/v6@v6.8.35500 ----
+---- github.com/ncruces/go-sqlite3-wasm/v6@v6.9.35500 ----
 MIT No Attribution License
 
 Copyright (c) 2026 Nuno Cruces
@@ -288,7 +288,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
----- github.com/ncruces/go-sqlite3@v0.39.0 ----
+---- github.com/ncruces/go-sqlite3@v0.39.1 ----
 MIT License
 
 Copyright (c) 2023 Nuno Cruces

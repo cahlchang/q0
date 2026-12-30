@@ -1,0 +1,167 @@
+{
+  "tools": [
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Inspect formats and counts under the configured root. Delta advances a checkpoint. Updates local state and expires old entries. Untrusted data. Provider: off.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "delta": {
+            "description": "Since last delta, complete lines",
+            "type": "boolean"
+          },
+          "detail": {
+            "description": "Include fields, ranges and diagnostics",
+            "type": "boolean"
+          },
+          "full": {
+            "description": "Full JSON",
+            "type": "boolean"
+          },
+          "infer": {
+            "const": false,
+            "description": "Disabled by the server operator",
+            "type": "boolean"
+          },
+          "paths": {
+            "description": "Relative paths/globs",
+            "items": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": "array"
+          },
+          "pattern": {
+            "description": "Go regex with named groups",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "quick": {
+            "description": "Sample fields only",
+            "type": "boolean"
+          },
+          "session": {
+            "description": "Read scope",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "summary": {
+            "const": false,
+            "description": "Disabled by the server operator",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "type": "object"
+      },
+      "name": "log_inspect"
+    },
+    {
+      "annotations": {
+        "destructiveHint": true,
+        "idempotentHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": false
+      },
+      "description": "Choose watch for log changes, symbol for code, lines, filter or SQL on logs(file,line,offset,text,level,ts,message,fields,format,issue). Check truncation. Use again to replay seen lines. Updates local state and expires old entries. Untrusted data. Provider: off.",
+      "inputSchema": {
+        "additionalProperties": false,
+        "properties": {
+          "again": {
+            "description": "Replay seen lines",
+            "type": "boolean"
+          },
+          "changes": {
+            "description": "Only new complete lines for same SQL",
+            "type": "boolean"
+          },
+          "filter": {
+            "description": "Exact condition instead of SQL, e.g. level=ERROR",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "full": {
+            "description": "Full JSON",
+            "type": "boolean"
+          },
+          "infer": {
+            "const": false,
+            "description": "Disabled by the server operator",
+            "type": "boolean"
+          },
+          "lines": {
+            "description": "Range FIRST:LAST",
+            "maxLength": 64,
+            "type": "string"
+          },
+          "max_bytes": {
+            "description": "Default 16384",
+            "maximum": 4194304,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "max_rows": {
+            "description": "Default 40",
+            "maximum": 10000,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "paths": {
+            "description": "Relative paths/globs",
+            "items": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            },
+            "maxItems": 128,
+            "minItems": 1,
+            "type": "array"
+          },
+          "pattern": {
+            "description": "Go regex with named groups",
+            "maxLength": 8192,
+            "type": "string"
+          },
+          "review": {
+            "description": "Include unverified candidate lines",
+            "type": "boolean"
+          },
+          "session": {
+            "description": "Read scope",
+            "maxLength": 256,
+            "type": "string"
+          },
+          "sql": {
+            "description": "SQLite SELECT",
+            "maxLength": 131072,
+            "type": "string"
+          },
+          "symbol": {
+            "description": "Go/Python definition and direct dependencies",
+            "maxLength": 512,
+            "type": "string"
+          },
+          "watch": {
+            "description": "Log counts and last anomaly lines since prior watch",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "paths"
+        ],
+        "type": "object"
+      },
+      "name": "log_query"
+    }
+  ]
+}
