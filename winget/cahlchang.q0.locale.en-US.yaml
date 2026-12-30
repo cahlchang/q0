@@ -1,13 +1,13 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.28.0.schema.json
 PackageIdentifier: cahlchang.q0
-PackageVersion: 2.1.1
+PackageVersion: 2.2.0
 PackageLocale: en-US
 Publisher: cahlchang
 PackageName: q0
 PublisherUrl: https://github.com/cahlchang
 PublisherSupportUrl: https://github.com/cahlchang/q0/issues
 License: MIT
-LicenseUrl: https://github.com/cahlchang/q0/blob/v2.1.1/LICENSE
+LicenseUrl: https://github.com/cahlchang/q0/blob/v2.2.0/LICENSE
 PackageUrl: https://github.com/cahlchang/q0
 ShortDescription: Query local logs with SQLite and track changes from the CLI or an MCP server.
 Tags:
@@ -16,6 +16,6 @@ Tags:
   - log-parser
   - mcp
   - sqlite
-ReleaseNotesUrl: https://github.com/cahlchang/q0/releases/tag/v2.1.1
+ReleaseNotesUrl: https://github.com/cahlchang/q0/releases/tag/v2.2.0
 ManifestType: defaultLocale
 ManifestVersion: 1.28.0

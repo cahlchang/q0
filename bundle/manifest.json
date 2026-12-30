@@ -3,7 +3,7 @@
   "manifest_version": "0.3",
   "name": "q0",
   "display_name": "q0",
-  "version": "2.1.1",
+  "version": "2.2.0",
   "description": "Query local logs with SQLite, track changes and skip previously returned lines.",
   "author": { "name": "cahlchang" },
   "license": "MIT",

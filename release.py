@@ -16,7 +16,7 @@ import zipfile
 ROOT = Path(__file__).resolve().parent
 OUT = ROOT / "dist"
 CACHE = Path(os.environ.get("Q0_BUILD_CACHE", OUT / "cache"))
-VERSION = "2.1.1"
+VERSION = "2.2.0"
 PROJECT = "https://github.com/cahlchang/q0"
 URL = f"{PROJECT}/releases/download/v{VERSION}"
 ENGINE = "b13000"
