@@ -1,8 +1,8 @@
 class Q0 < Formula
   desc "Query local logs with SQLite and track changes across reads"
   homepage "https://github.com/cahlchang/q0"
-  url "https://github.com/cahlchang/q0/archive/refs/tags/v2.1.1.tar.gz"
-  sha256 "26df828806aa171fd257329319f39af5535d404df77464783f6ff98f513832f6"
+  url "https://github.com/cahlchang/q0/archive/refs/tags/v2.2.0.tar.gz"
+  sha256 "1779d74ef653554d71064cf4cded3998b6960cb14d5a299227656a4d081cc0a7"
   license "MIT"
 
   depends_on "go" => :build
